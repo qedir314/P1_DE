@@ -207,3 +207,64 @@ def test_r009_geometry_shape() -> None:
     text_coordinates = make_feature()
     text_coordinates["geometry"]["coordinates"] = "abc"
     assert "R009" in codes(validate_feature(text_coordinates, NOW))
+
+
+def test_r010_wrong_types() -> None:
+    for field, value in (("mag", "5.1"), ("felt", "many"), ("tsunami", True)):
+        feature = make_feature()
+        feature["properties"][field] = value
+        assert codes(validate_feature(feature, NOW)) == ["R010"], field
+
+    bad_id = make_feature()
+    bad_id["id"] = 123
+    assert codes(validate_feature(bad_id, NOW)) == ["R010"]
+
+    bad_latitude = make_feature()
+    bad_latitude["geometry"]["coordinates"][1] = "58.1"
+    assert codes(validate_feature(bad_latitude, NOW)) == ["R010"]
+
+    bad_properties = make_feature()
+    bad_properties["properties"] = "not an object"
+    assert "R010" in codes(validate_feature(bad_properties, NOW))
+
+
+def test_r010_lists_every_wrong_field_in_one_failure() -> None:
+    feature = make_feature()
+    feature["properties"]["mag"] = "5.1"
+    feature["properties"]["felt"] = "many"
+
+    result = validate_feature(feature, NOW)
+    r010 = [failure for failure in result.failures if failure.rule_code == "R010"]
+
+    assert len(r010) == 1
+    assert "properties.mag" in r010[0].reason
+    assert "properties.felt" in r010[0].reason
+
+
+@pytest.mark.parametrize("field", ["status", "type", "net"])
+def test_r011_missing_status_type_net(field: str) -> None:
+    absent = make_feature()
+    del absent["properties"][field]
+    assert "R011" in codes(validate_feature(absent, NOW))
+
+    null = make_feature()
+    null["properties"][field] = None
+    assert "R011" in codes(validate_feature(null, NOW))
+
+    empty = make_feature()
+    empty["properties"][field] = ""
+    assert "R011" in codes(validate_feature(empty, NOW))
+
+
+def test_r011_names_all_three_fields() -> None:
+    feature = make_feature()
+    for field in ("status", "type", "net"):
+        del feature["properties"][field]
+
+    result = validate_feature(feature, NOW)
+    r011 = [failure for failure in result.failures if failure.rule_code == "R011"]
+
+    assert len(r011) == 1
+    assert "status" in r011[0].reason
+    assert "type" in r011[0].reason
+    assert "net" in r011[0].reason

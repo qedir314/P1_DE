@@ -23,6 +23,27 @@ MAX_MAGNITUDE = 10.0
 
 REASON_VALUE_LIMIT = 100
 
+_PROPERTY_FIELD_TYPES: dict[str, str] = {
+    "place": "string",
+    "url": "string",
+    "alert": "string",
+    "status": "string",
+    "net": "string",
+    "magType": "string",
+    "type": "string",
+    "title": "string",
+    "mag": "number",
+    "cdi": "number",
+    "mmi": "number",
+    "dmin": "number",
+    "rms": "number",
+    "gap": "number",
+    "felt": "integer",
+    "tsunami": "integer",
+    "sig": "integer",
+    "nst": "integer",
+}
+
 
 @dataclass(frozen=True)
 class RuleFailure:
@@ -84,6 +105,22 @@ def _is_integer(value: Any) -> bool:
     if isinstance(value, int):
         return True
     return isinstance(value, float) and value.is_integer()
+
+
+def _matches_type(value: Any, expected: str) -> bool:
+    """True when a value has the JSON type its field is declared with."""
+    if expected == "object":
+        return _is_object(value)
+    if expected == "string":
+        return isinstance(value, str)
+    if expected == "number":
+        return _is_number(value)
+    return _is_integer(value)
+
+
+def _type_problem(field: str, expected: str, value: Any) -> str:
+    """Describe one field that carries the wrong JSON type."""
+    return f"{field} expected {expected}, got {type(value).__name__} {_short(value)}"
 
 
 def _timestamp(value: Any) -> datetime | None:
@@ -217,6 +254,40 @@ def check_r009(feature: dict) -> str | None:
     return None
 
 
+def check_r010(feature: dict) -> str | None:
+    """R010: a field has the wrong JSON type."""
+    problems: list[str] = []
+    if not _is_object(feature):
+        problems.append(_type_problem("feature", "object", feature))
+    else:
+        properties = feature.get("properties")
+        if not _is_missing(properties) and not _is_object(properties):
+            problems.append(_type_problem("properties", "object", properties))
+        event_id = feature.get("id")
+        if not _is_missing(event_id) and not isinstance(event_id, str):
+            problems.append(_type_problem("id", "string", event_id))
+        for field, expected in _PROPERTY_FIELD_TYPES.items():
+            value = _properties(feature).get(field)
+            if not _is_missing(value) and not _matches_type(value, expected):
+                problems.append(_type_problem(f"properties.{field}", expected, value))
+    for index in range(3):
+        coordinate = _coordinate(feature, index)
+        if not _is_missing(coordinate) and not _is_number(coordinate):
+            problems.append(_type_problem(f"geometry.coordinates[{index}]", "number", coordinate))
+    if not problems:
+        return None
+    return "wrong JSON type: " + "; ".join(problems)
+
+
+def check_r011(feature: dict) -> str | None:
+    """R011: `status`, `type` or `net` is missing."""
+    properties = _properties(feature)
+    missing = [name for name in ("status", "type", "net") if _is_blank(properties.get(name))]
+    if not missing:
+        return None
+    return "missing required properties: " + ", ".join(missing)
+
+
 def validate_feature(feature: dict, now: datetime | None = None) -> ValidationResult:
     """Check every rule in code order and collect the reasons that failed."""
     if now is None:
@@ -231,6 +302,8 @@ def validate_feature(feature: dict, now: datetime | None = None) -> ValidationRe
         ("R007", check_r007(feature, now)),
         ("R008", check_r008(feature)),
         ("R009", check_r009(feature)),
+        ("R010", check_r010(feature)),
+        ("R011", check_r011(feature)),
     )
     failures = [RuleFailure(code, reason) for code, reason in checks if reason]
     if failures:
