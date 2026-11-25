@@ -125,3 +125,85 @@ def test_r008_updated() -> None:
     earlier = make_feature()
     earlier["properties"]["updated"] = earlier["properties"]["time"] - 1
     assert codes(validate_feature(earlier, NOW)) == ["R008"]
+
+
+@pytest.mark.parametrize(
+    ("latitude", "fails"),
+    [(90, False), (-90, False), (90.01, True), (-90.01, True), (None, True)],
+)
+def test_r003_latitude_boundaries(latitude: object, fails: bool) -> None:
+    feature = make_feature()
+    feature["geometry"]["coordinates"][1] = latitude
+
+    result = validate_feature(feature, NOW)
+
+    assert ("R003" in codes(result)) is fails
+
+
+@pytest.mark.parametrize(
+    ("longitude", "fails"),
+    [(180, False), (-180, False), (180.01, True), (-180.01, True)],
+)
+def test_r004_longitude_boundaries(longitude: object, fails: bool) -> None:
+    feature = make_feature()
+    feature["geometry"]["coordinates"][0] = longitude
+
+    result = validate_feature(feature, NOW)
+
+    assert ("R004" in codes(result)) is fails
+
+
+@pytest.mark.parametrize(
+    ("depth", "fails"),
+    [(-10, False), (800, False), (None, False), (-10.01, True), (800.01, True)],
+)
+def test_r005_depth_boundaries(depth: object, fails: bool) -> None:
+    feature = make_feature()
+    feature["geometry"]["coordinates"][2] = depth
+
+    result = validate_feature(feature, NOW)
+
+    assert ("R005" in codes(result)) is fails
+
+
+@pytest.mark.parametrize(
+    ("magnitude", "fails"),
+    [(-2, False), (10, False), (None, False), (-2.01, True), (10.01, True)],
+)
+def test_r006_magnitude_boundaries(magnitude: object, fails: bool) -> None:
+    feature = make_feature()
+    feature["properties"]["mag"] = magnitude
+
+    result = validate_feature(feature, NOW)
+
+    assert ("R006" in codes(result)) is fails
+
+
+def test_r009_geometry_shape() -> None:
+    absent = make_feature()
+    del absent["geometry"]
+    assert "R009" in codes(validate_feature(absent, NOW))
+
+    null = make_feature()
+    null["geometry"] = None
+    assert "R009" in codes(validate_feature(null, NOW))
+
+    text = make_feature()
+    text["geometry"] = "Point"
+    assert "R009" in codes(validate_feature(text, NOW))
+
+    polygon = make_feature()
+    polygon["geometry"]["type"] = "Polygon"
+    assert "R009" in codes(validate_feature(polygon, NOW))
+
+    two_coordinates = make_feature()
+    two_coordinates["geometry"]["coordinates"] = [-154.8, 58.2]
+    assert "R009" in codes(validate_feature(two_coordinates, NOW))
+
+    four_coordinates = make_feature()
+    four_coordinates["geometry"]["coordinates"] = [-154.8, 58.2, 10.0, 1.0]
+    assert "R009" in codes(validate_feature(four_coordinates, NOW))
+
+    text_coordinates = make_feature()
+    text_coordinates["geometry"]["coordinates"] = "abc"
+    assert "R009" in codes(validate_feature(text_coordinates, NOW))

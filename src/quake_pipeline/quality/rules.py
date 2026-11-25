@@ -137,6 +137,42 @@ def check_r002(feature: dict) -> str | None:
     return None
 
 
+def check_r003(feature: dict) -> str | None:
+    """R003: latitude is missing or outside -90 to 90."""
+    latitude = _coordinate(feature, 1)
+    if latitude is None:
+        return "latitude is missing"
+    if _is_number(latitude) and not MIN_LATITUDE <= latitude <= MAX_LATITUDE:
+        return f"latitude {_short(latitude)} is outside -90 to 90"
+    return None
+
+
+def check_r004(feature: dict) -> str | None:
+    """R004: longitude is missing or outside -180 to 180."""
+    longitude = _coordinate(feature, 0)
+    if longitude is None:
+        return "longitude is missing"
+    if _is_number(longitude) and not MIN_LONGITUDE <= longitude <= MAX_LONGITUDE:
+        return f"longitude {_short(longitude)} is outside -180 to 180"
+    return None
+
+
+def check_r005(feature: dict) -> str | None:
+    """R005: depth is outside -10 to 800 km."""
+    depth = _coordinate(feature, 2)
+    if _is_number(depth) and not MIN_DEPTH_KM <= depth <= MAX_DEPTH_KM:
+        return f"depth {_short(depth)} is outside -10 to 800 km"
+    return None
+
+
+def check_r006(feature: dict) -> str | None:
+    """R006: magnitude is outside -2 to 10."""
+    magnitude = _properties(feature).get("mag")
+    if _is_number(magnitude) and not MIN_MAGNITUDE <= magnitude <= MAX_MAGNITUDE:
+        return f"properties.mag {_short(magnitude)} is outside -2 to 10"
+    return None
+
+
 def check_r007(feature: dict, now: datetime) -> str | None:
     """R007: `event_time` is in the future."""
     time_value = _properties(feature).get("time")
@@ -164,6 +200,23 @@ def check_r008(feature: dict) -> str | None:
     return None
 
 
+def check_r009(feature: dict) -> str | None:
+    """R009: `geometry` is missing or is not a 3-value Point."""
+    if not _is_object(feature):
+        return "geometry is missing"
+    geometry = feature.get("geometry")
+    if geometry is None:
+        return "geometry is missing"
+    if not _is_object(geometry):
+        return f"geometry is not a JSON object: {_short(geometry)}"
+    if geometry.get("type") != "Point":
+        return f"geometry.type is not 'Point': {_short(geometry.get('type'))}"
+    coordinates = geometry.get("coordinates")
+    if not isinstance(coordinates, list) or len(coordinates) != 3:
+        return f"geometry.coordinates is not a list of 3 values: {_short(coordinates)}"
+    return None
+
+
 def validate_feature(feature: dict, now: datetime | None = None) -> ValidationResult:
     """Check every rule in code order and collect the reasons that failed."""
     if now is None:
@@ -171,8 +224,13 @@ def validate_feature(feature: dict, now: datetime | None = None) -> ValidationRe
     checks = (
         ("R001", check_r001(feature)),
         ("R002", check_r002(feature)),
+        ("R003", check_r003(feature)),
+        ("R004", check_r004(feature)),
+        ("R005", check_r005(feature)),
+        ("R006", check_r006(feature)),
         ("R007", check_r007(feature, now)),
         ("R008", check_r008(feature)),
+        ("R009", check_r009(feature)),
     )
     failures = [RuleFailure(code, reason) for code, reason in checks if reason]
     if failures:
