@@ -115,3 +115,66 @@ def _coordinate(feature: Any, index: int) -> Any:
     if not isinstance(coordinates, list) or len(coordinates) <= index:
         return None
     return coordinates[index]
+
+
+def check_r001(feature: dict) -> str | None:
+    """R001: `id` is missing or empty."""
+    event_id = feature.get("id") if _is_object(feature) else None
+    if event_id is None:
+        return "id is missing"
+    if isinstance(event_id, str) and not event_id.strip():
+        return f"id is empty: {_short(event_id)}"
+    return None
+
+
+def check_r002(feature: dict) -> str | None:
+    """R002: `properties.time` is missing or not a valid timestamp."""
+    time_value = _properties(feature).get("time")
+    if time_value is None:
+        return "properties.time is missing"
+    if _timestamp(time_value) is None:
+        return f"properties.time is not a valid timestamp: {_short(time_value)}"
+    return None
+
+
+def check_r007(feature: dict, now: datetime) -> str | None:
+    """R007: `event_time` is in the future."""
+    time_value = _properties(feature).get("time")
+    event_time = _timestamp(time_value)
+    if event_time is None or event_time <= now:
+        return None
+    return f"properties.time {_short(time_value)} is in the future"
+
+
+def check_r008(feature: dict) -> str | None:
+    """R008: `properties.updated` is missing or earlier than `time`."""
+    properties = _properties(feature)
+    updated_value = properties.get("updated")
+    if updated_value is None:
+        return "properties.updated is missing"
+    updated = _timestamp(updated_value)
+    if updated is None:
+        return f"properties.updated is not a valid timestamp: {_short(updated_value)}"
+    event_time = _timestamp(properties.get("time"))
+    if event_time is not None and updated < event_time:
+        return (
+            f"properties.updated {_short(updated_value)} is earlier than"
+            f" properties.time {_short(properties.get('time'))}"
+        )
+    return None
+
+
+def validate_feature(feature: dict, now: datetime | None = None) -> ValidationResult:
+    """Check every rule in code order and collect the reasons that failed."""
+    if now is None:
+        now = datetime.now(UTC)
+    checks = (
+        ("R001", check_r001(feature)),
+        ("R002", check_r002(feature)),
+        ("R007", check_r007(feature, now)),
+        ("R008", check_r008(feature)),
+    )
+    failures = [RuleFailure(code, reason) for code, reason in checks if reason]
+    if failures:
+        return ValidationResult(failures, None)
+    return ValidationResult([], None)

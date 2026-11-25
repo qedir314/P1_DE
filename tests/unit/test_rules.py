@@ -1,7 +1,12 @@
 from copy import deepcopy
 from datetime import UTC, datetime
 
+import pytest
+
+from quake_pipeline.quality.rules import ValidationResult, validate_feature
+
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
+ABSENT = object()
 
 
 def make_feature() -> dict:
@@ -56,3 +61,67 @@ def test_make_feature_returns_independent_copies() -> None:
     first["properties"]["mag"] = 9
 
     assert second["properties"]["mag"] == 2
+
+
+def codes(result: ValidationResult) -> list[str]:
+    return [failure.rule_code for failure in result.failures]
+
+
+@pytest.mark.parametrize(
+    "event_id",
+    [ABSENT, None, "", "   "],
+    ids=["absent", "null", "empty", "blank"],
+)
+def test_r001_missing_or_empty_id(event_id: object) -> None:
+    feature = make_feature()
+    if event_id is ABSENT:
+        del feature["id"]
+    else:
+        feature["id"] = event_id
+
+    assert "R001" in codes(validate_feature(feature, NOW))
+
+
+@pytest.mark.parametrize(
+    "bad_time",
+    [ABSENT, None, "2025-06-01", True, -1, 10**400],
+    ids=["absent", "null", "text", "bool", "negative", "huge"],
+)
+def test_r002_invalid_time(bad_time: object) -> None:
+    feature = make_feature()
+    if bad_time is ABSENT:
+        del feature["properties"]["time"]
+    else:
+        feature["properties"]["time"] = bad_time
+
+    assert "R002" in codes(validate_feature(feature, NOW))
+
+
+def test_r007_future_event() -> None:
+    at_now = make_feature()
+    at_now["properties"]["time"] = 1767225600000
+    at_now["properties"]["updated"] = 1767225600000
+    assert validate_feature(at_now, NOW).is_valid
+
+    future = make_feature()
+    future["properties"]["time"] = 1767225601000
+    future["properties"]["updated"] = 1767225601000
+    assert codes(validate_feature(future, NOW)) == ["R007"]
+
+
+def test_r008_updated() -> None:
+    absent = make_feature()
+    del absent["properties"]["updated"]
+    assert "R008" in codes(validate_feature(absent, NOW))
+
+    null = make_feature()
+    null["properties"]["updated"] = None
+    assert "R008" in codes(validate_feature(null, NOW))
+
+    equal = make_feature()
+    equal["properties"]["updated"] = equal["properties"]["time"]
+    assert validate_feature(equal, NOW).is_valid
+
+    earlier = make_feature()
+    earlier["properties"]["updated"] = earlier["properties"]["time"] - 1
+    assert codes(validate_feature(earlier, NOW)) == ["R008"]
