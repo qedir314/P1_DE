@@ -3,7 +3,21 @@ from datetime import UTC, datetime
 
 import pytest
 
-from quake_pipeline.quality.rules import ValidationResult, validate_feature
+from quake_pipeline.quality.rules import (
+    ValidationResult,
+    check_r001,
+    check_r002,
+    check_r003,
+    check_r004,
+    check_r005,
+    check_r006,
+    check_r007,
+    check_r008,
+    check_r009,
+    check_r010,
+    check_r011,
+    validate_feature,
+)
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 ABSENT = object()
@@ -268,3 +282,145 @@ def test_r011_names_all_three_fields() -> None:
     assert "status" in r011[0].reason
     assert "type" in r011[0].reason
     assert "net" in r011[0].reason
+
+
+def test_valid_feature_returns_cleaned_values() -> None:
+    result = validate_feature(make_feature(), NOW)
+
+    assert result.is_valid
+    assert result.failures == []
+    assert result.cleaned is not None
+
+    cleaned = result.cleaned
+
+    assert set(cleaned) == {
+        "event_id",
+        "event_time",
+        "source_updated_at",
+        "latitude",
+        "longitude",
+        "depth_km",
+        "magnitude",
+        "status",
+        "event_type",
+        "network",
+    }
+    assert cleaned["event_id"] == "ak0256zdpn9v"
+    assert cleaned["event_time"] == datetime.fromtimestamp(1748736258346 / 1000, tz=UTC)
+    assert cleaned["source_updated_at"] == datetime.fromtimestamp(1755381252040 / 1000, tz=UTC)
+    assert cleaned["latitude"] == 58.1946
+    assert cleaned["longitude"] == -154.8489
+    assert cleaned["depth_km"] == 96.8
+    assert cleaned["magnitude"] == 2.0
+    assert cleaned["status"] == "reviewed"
+    assert cleaned["event_type"] == "earthquake"
+    assert cleaned["network"] == "ak"
+    assert isinstance(cleaned["latitude"], float)
+    assert isinstance(cleaned["longitude"], float)
+    assert isinstance(cleaned["depth_km"], float)
+    assert isinstance(cleaned["magnitude"], float)
+
+
+def test_each_rule_passes_on_valid_feature() -> None:
+    feature = make_feature()
+
+    for check in (
+        check_r001,
+        check_r002,
+        check_r003,
+        check_r004,
+        check_r005,
+        check_r006,
+        check_r008,
+        check_r009,
+        check_r010,
+        check_r011,
+    ):
+        assert check(feature) is None
+
+    assert check_r007(feature, NOW) is None
+
+
+def test_three_failed_rules_report_three_reasons() -> None:
+    feature = make_feature()
+    feature["id"] = ""
+    feature["geometry"]["coordinates"][1] = 90.01
+    feature["properties"]["mag"] = 11
+
+    result = validate_feature(feature, NOW)
+
+    assert codes(result) == ["R001", "R003", "R006"]
+    assert result.cleaned is None
+
+    reasons = [failure.reason for failure in result.failures]
+    assert any("90.01" in reason for reason in reasons)
+    assert any("11" in reason for reason in reasons)
+
+
+@pytest.mark.parametrize(
+    "feature",
+    [
+        None,
+        42,
+        "text",
+        [],
+        {},
+        {"properties": None, "geometry": None},
+        {"properties": [], "geometry": {"coordinates": "abc"}},
+    ],
+)
+def test_never_raises_on_bad_input(feature: object) -> None:
+    result = validate_feature(feature, NOW)
+
+    assert isinstance(result, ValidationResult)
+    assert result.failures
+
+    result_codes = codes(result)
+    assert result_codes == sorted(result_codes)
+    assert len(result_codes) == len(set(result_codes))
+
+
+def test_null_magnitude_is_valid() -> None:
+    feature = make_feature()
+    feature["properties"]["mag"] = None
+
+    result = validate_feature(feature, NOW)
+
+    assert result.failures == []
+    assert result.cleaned is not None
+    assert result.cleaned["magnitude"] is None
+
+
+def test_deleted_status_is_valid() -> None:
+    feature = make_feature()
+    feature["properties"]["status"] = "deleted"
+
+    result = validate_feature(feature, NOW)
+
+    assert result.failures == []
+    assert result.cleaned is not None
+    assert result.cleaned["status"] == "deleted"
+
+
+def test_input_is_not_modified() -> None:
+    valid = make_feature()
+    before_valid = deepcopy(valid)
+    validate_feature(valid, NOW)
+    assert valid == before_valid
+
+    invalid = make_feature()
+    invalid["id"] = ""
+    invalid["properties"]["mag"] = "5.1"
+    before_invalid = deepcopy(invalid)
+    validate_feature(invalid, NOW)
+    assert invalid == before_invalid
+
+
+def test_now_defaults_to_current_time() -> None:
+    feature = make_feature()
+    feature["properties"]["time"] = 4102444800000
+    feature["properties"]["updated"] = 4102444800000 + 60000
+
+    result = validate_feature(feature)
+
+    assert codes(result) == ["R007"]

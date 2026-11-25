@@ -288,6 +288,26 @@ def check_r011(feature: dict) -> str | None:
     return "missing required properties: " + ", ".join(missing)
 
 
+def _cleaned(feature: dict) -> dict[str, Any]:
+    """Build the ten silver values from a record that passed every rule."""
+    properties = _properties(feature)
+    coordinates = feature["geometry"]["coordinates"]
+    depth = coordinates[2]
+    magnitude = properties.get("mag")
+    return {
+        "event_id": feature["id"],
+        "event_time": _timestamp(properties["time"]),
+        "source_updated_at": _timestamp(properties["updated"]),
+        "latitude": float(coordinates[1]),
+        "longitude": float(coordinates[0]),
+        "depth_km": None if depth is None else float(depth),
+        "magnitude": None if magnitude is None else float(magnitude),
+        "status": properties["status"],
+        "event_type": properties["type"],
+        "network": properties["net"],
+    }
+
+
 def validate_feature(feature: dict, now: datetime | None = None) -> ValidationResult:
     """Check every rule in code order and collect the reasons that failed."""
     if now is None:
@@ -308,4 +328,4 @@ def validate_feature(feature: dict, now: datetime | None = None) -> ValidationRe
     failures = [RuleFailure(code, reason) for code, reason in checks if reason]
     if failures:
         return ValidationResult(failures, None)
-    return ValidationResult([], None)
+    return ValidationResult([], _cleaned(feature))
