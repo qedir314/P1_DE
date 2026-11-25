@@ -1,0 +1,46 @@
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit]
+
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: Ruff lint
+        entry: python -m ruff check --force-exclude
+        language: system
+        types_or: [python, pyi, jupyter]
+
+      - id: ruff-format
+        name: Ruff format
+        entry: python -m ruff format --force-exclude
+        language: system
+        types_or: [python, pyi, jupyter]
+
+      - id: trailing-whitespace
+        name: Trim trailing whitespace
+        entry: python -m pre_commit_hooks.trailing_whitespace_fixer
+        language: system
+        types: [text]
+
+      - id: end-of-file-fixer
+        name: Fix end of files
+        entry: python -m pre_commit_hooks.end_of_file_fixer
+        language: system
+        types: [text]
+
+      - id: check-added-large-files
+        name: Check for large files
+        entry: python -m pre_commit_hooks.check_added_large_files --enforce-all
+        language: system
+
+      - id: detect-secrets
+        name: Detect secrets
+        entry: python -m detect_secrets.pre_commit_hook
+        language: system
+        types: [text]
+
+      - id: conventional-pre-commit
+        name: Check Conventional Commit message
+        entry: python -m conventional_pre_commit.hook
+        language: system
+        stages: [commit-msg]
