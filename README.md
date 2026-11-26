@@ -49,3 +49,48 @@ docker run --rm quake-pipeline id -u
 
 The image health check verifies that the installed pipeline and its runtime
 dependencies can be imported. Pass database configuration at runtime.
+
+## Docker Compose
+
+Copy `.env.example` to `.env` and set `POSTGRES_USER` and `POSTGRES_PASSWORD`.
+Compose sets the database host and port inside the pipeline containers to
+`postgres:5432`. Host tools can connect to `127.0.0.1:5432`. If that port is in use,
+set `POSTGRES_HOST_PORT` in `.env` to a free port, such as `15432`.
+
+```sh
+docker compose config --quiet
+docker compose up -d
+docker compose ps -a
+docker compose logs migrate
+docker compose run --rm pipeline run --mode incremental
+```
+
+The default stack starts PostgreSQL and runs migrations once the database is
+healthy. The on-demand pipeline waits for migrations to finish. `docker compose
+down` preserves the `pgdata` volume. Use `docker compose down -v` when you want
+to delete the local database and start fresh.
+
+For integration tests, create a separate database once after starting Compose.
+The tests empty pipeline tables and require a database name ending in `_test`.
+
+```sh
+docker compose exec -T postgres sh -ec 'createdb -U "$POSTGRES_USER" quakes_test'
+```
+
+Load `POSTGRES_USER` and `POSTGRES_PASSWORD` from `.env` into your shell. Run the
+tests from the host with `POSTGRES_HOST=127.0.0.1`, `POSTGRES_DB=quakes_test`, and
+`POSTGRES_PORT` set to the published port.
+
+```sh
+POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=quakes_test python -m pytest -m integration
+```
+
+For an offline demo, start the mock API and point a backfill at its fixtures.
+
+```sh
+docker compose --profile demo up -d mock-api
+docker compose run --rm -e USGS_BASE_URL=http://mock-api:8000 pipeline run --mode backfill --start 2025-01-01 --end 2025-01-05
+```
+
+The `scheduled` profile reserves the scheduler service for M3-08. For now, use
+the on-demand pipeline command to start runs.
