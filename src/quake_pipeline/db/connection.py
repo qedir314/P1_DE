@@ -75,11 +75,13 @@ def connect_with_retry(
             error_text = _safe_error_text(exc, password)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                # Chain a masked copy, not the driver error itself: a logged traceback prints
+                # the cause, and the original text could contain the password.
                 raise PipelineError(
                     f"Could not connect to PostgreSQL at {host}:{port}, database {dbname}, "
                     f"user {user} after {attempt} attempts in {timeout_seconds} seconds "
                     f"(DB_CONNECT_TIMEOUT_SECONDS). Last error: {error_text}"
-                ) from exc
+                ) from psycopg.OperationalError(error_text)
             wait = min(delay, remaining)
             # A message only: no stack trace while the database is still starting.
             logger.info("Database not ready: %s. Retrying in %.1f s", error_text, wait)

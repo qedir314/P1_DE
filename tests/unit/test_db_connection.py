@@ -1,4 +1,5 @@
 import logging
+import traceback
 
 import psycopg
 import pytest
@@ -174,6 +175,22 @@ def test_password_never_in_logs_or_error(driver, caplog):
     assert password not in caplog.text
     assert password not in str(error.value)
     assert "password *** rejected second line" in str(error.value)
+
+
+def test_password_never_in_logged_traceback(driver, caplog):
+    password = "s3cret-do-not-log"  # pragma: allowlist secret
+    driver.outcomes = [failure(f"password {password} rejected")]
+
+    with pytest.raises(PipelineError) as error:
+        connection.connect_with_retry(**{**ARGS, "password": password}, timeout_seconds=0)
+    # What a caller's logger.exception() would print: the error and its cause.
+    logging.getLogger("caller").error("startup failed", exc_info=error.value)
+
+    rendered = "".join(traceback.format_exception(error.value))
+    assert password not in rendered
+    assert password not in caplog.text
+    assert "psycopg.OperationalError: password *** rejected" in rendered
+    assert isinstance(error.value.__cause__, psycopg.OperationalError)
 
 
 @pytest.fixture
