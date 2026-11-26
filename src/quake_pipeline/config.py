@@ -85,6 +85,11 @@ def get_migrations_directory() -> Path:
     return Path(os.getenv("MIGRATIONS_DIR") or "migrations")
 
 
+def get_build_revision() -> str | None:
+    """Return the image revision when the build supplied one."""
+    return os.getenv("GIT_SHA") or None
+
+
 def set_run_id(run_id: UUID | str | None) -> None:
     """Set the log context for the current run. Pass None to clear it."""
     _run_id.set(run_id)
