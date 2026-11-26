@@ -27,6 +27,8 @@ class FakeDriver:
         self.outcomes = []
         # True: every attempt uses its whole connect_timeout, like a server that never answers.
         self.hang = False
+        # How many addresses the host resolves to; libpq waits connect_timeout for each one.
+        self.addresses = 1
 
     def monotonic(self):
         return self.now
@@ -39,7 +41,7 @@ class FakeDriver:
         # Outcomes are used in order, and the last one repeats.
         self.connect_calls.append(kwargs)
         if self.hang:
-            self.now += kwargs["connect_timeout"]
+            self.now += kwargs["connect_timeout"] * self.addresses
         outcome = self.outcomes.pop(0) if len(self.outcomes) > 1 else self.outcomes[0]
         if isinstance(outcome, Exception):
             raise outcome
@@ -51,6 +53,8 @@ def driver(monkeypatch):
     fake = FakeDriver()
     monkeypatch.setattr(connection, "time", fake)
     monkeypatch.setattr(connection.psycopg, "connect", fake.connect)
+    # No real name lookup in unit tests.
+    monkeypatch.setattr(connection, "_address_count", lambda host, port: fake.addresses)
     return fake
 
 
@@ -86,11 +90,19 @@ def test_last_wait_is_cut_to_time_left(driver):
 
 
 @pytest.mark.parametrize(
-    ("timeout", "attempt_timeouts", "elapsed"),
-    [(1, [2], 2), (7, [5, 2], 7.5), (60, [5] * 7 + [3], 60.5)],
+    ("timeout", "addresses", "attempt_timeouts", "elapsed"),
+    [
+        (1, 1, [2], 2),
+        (7, 1, [5, 2], 7.5),
+        (60, 1, [5] * 7 + [3], 60.5),
+        # Two addresses, such as localhost: they share the time left.
+        (5, 2, [3], 6),
+        (60, 2, [5] * 5 + [2], 64),
+    ],
 )
-def test_attempts_use_only_the_time_left(driver, timeout, attempt_timeouts, elapsed):
+def test_attempts_use_only_the_time_left(driver, timeout, addresses, attempt_timeouts, elapsed):
     driver.hang = True
+    driver.addresses = addresses
     driver.outcomes = [failure("connection timeout expired")]
 
     with pytest.raises(PipelineError):
@@ -98,7 +110,22 @@ def test_attempts_use_only_the_time_left(driver, timeout, attempt_timeouts, elap
 
     assert [call["connect_timeout"] for call in driver.connect_calls] == attempt_timeouts
     assert driver.now - 1000.0 == elapsed
-    assert elapsed <= timeout + 2
+    assert elapsed <= timeout + 2 * addresses
+
+
+def test_address_count_covers_every_host_and_address(monkeypatch):
+    def fake_getaddrinfo(name, port, type):
+        if name == "nowhere":
+            raise connection.socket.gaierror("name not known")
+        addresses = {"localhost": ["::1", "127.0.0.1"], "db": ["10.0.0.5", "10.0.0.5"]}[name]
+        return [(None, type, 0, "", (address, port)) for address in addresses]
+
+    monkeypatch.setattr(connection.socket, "getaddrinfo", fake_getaddrinfo)
+
+    assert connection._address_count("localhost", 5432) == 2
+    assert connection._address_count("db", 5432) == 1
+    assert connection._address_count("localhost,db", 5432) == 3
+    assert connection._address_count("nowhere", 5432) == 1
 
 
 def test_raises_pipeline_error_after_timeout(driver):
