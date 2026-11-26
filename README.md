@@ -37,3 +37,15 @@ with `get_settings.cache_clear()` after changing environment variables.
 
 Call `set_run_id(run_id)` when a pipeline run starts and `set_run_id(None)` when it
 ends. Log events in the current context pick up that ID automatically.
+
+## Pipeline image
+
+Build the runtime image and record the source revision using `GIT_SHA`.
+
+```sh
+docker build --build-arg GIT_SHA="$(git rev-parse HEAD)" -t quake-pipeline .
+docker run --rm quake-pipeline id -u
+```
+
+The image health check verifies that the installed pipeline and its runtime
+dependencies can be imported. Pass database configuration at runtime.

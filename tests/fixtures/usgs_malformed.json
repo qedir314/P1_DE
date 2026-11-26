@@ -1,0 +1,265 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "mag": 2.4,
+        "place": "Test location, Fixture",
+        "time": 1735819200000,
+        "updated": 1735822800000,
+        "status": "automatic",
+        "net": "mock",
+        "type": "earthquake",
+        "magType": "ml",
+        "sig": 60,
+        "tsunami": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          20,
+          40,
+          10
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "mock-invalid-02",
+      "properties": {
+        "mag": 2.4,
+        "place": "Test location, Fixture",
+        "updated": 1735822800000,
+        "status": "automatic",
+        "net": "mock",
+        "type": "earthquake",
+        "magType": "ml",
+        "sig": 60,
+        "tsunami": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          20,
+          40,
+          10
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "mock-invalid-03",
+      "properties": {
+        "mag": 2.4,
+        "place": "Test location, Fixture",
+        "time": 1735819200000,
+        "updated": 1735822800000,
+        "status": "automatic",
+        "net": "mock",
+        "type": "earthquake",
+        "magType": "ml",
+        "sig": 60,
+        "tsunami": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          20,
+          91,
+          10
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "mock-invalid-04",
+      "properties": {
+        "mag": 2.4,
+        "place": "Test location, Fixture",
+        "time": 1735819200000,
+        "updated": 1735822800000,
+        "status": "automatic",
+        "net": "mock",
+        "type": "earthquake",
+        "magType": "ml",
+        "sig": 60,
+        "tsunami": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          181,
+          40,
+          10
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "mock-invalid-05",
+      "properties": {
+        "mag": 2.4,
+        "place": "Test location, Fixture",
+        "time": 1735819200000,
+        "updated": 1735822800000,
+        "status": "automatic",
+        "net": "mock",
+        "type": "earthquake",
+        "magType": "ml",
+        "sig": 60,
+        "tsunami": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          20,
+          40,
+          801
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "mock-invalid-06",
+      "properties": {
+        "mag": 10.1,
+        "place": "Test location, Fixture",
+        "time": 1735819200000,
+        "updated": 1735822800000,
+        "status": "automatic",
+        "net": "mock",
+        "type": "earthquake",
+        "magType": "ml",
+        "sig": 60,
+        "tsunami": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          20,
+          40,
+          10
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "mock-invalid-07",
+      "properties": {
+        "mag": 2.4,
+        "place": "Test location, Fixture",
+        "time": 4102444800000,
+        "updated": 4102444800001,
+        "status": "automatic",
+        "net": "mock",
+        "type": "earthquake",
+        "magType": "ml",
+        "sig": 60,
+        "tsunami": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          20,
+          40,
+          10
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "mock-invalid-08",
+      "properties": {
+        "mag": 2.4,
+        "place": "Test location, Fixture",
+        "time": 1735819200000,
+        "updated": 1735819199999,
+        "status": "automatic",
+        "net": "mock",
+        "type": "earthquake",
+        "magType": "ml",
+        "sig": 60,
+        "tsunami": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          20,
+          40,
+          10
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "mock-invalid-09",
+      "properties": {
+        "mag": 2.4,
+        "place": "Test location, Fixture",
+        "time": 1735819200000,
+        "updated": 1735822800000,
+        "status": "automatic",
+        "net": "mock",
+        "type": "earthquake",
+        "magType": "ml",
+        "sig": 60,
+        "tsunami": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "mock-invalid-10",
+      "properties": {
+        "mag": "3.5",
+        "place": "Test location, Fixture",
+        "time": 1735819200000,
+        "updated": 1735822800000,
+        "status": "automatic",
+        "net": "mock",
+        "type": "earthquake",
+        "magType": "ml",
+        "sig": 60,
+        "tsunami": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          20,
+          40,
+          10
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "mock-invalid-11",
+      "properties": {
+        "mag": 2.4,
+        "place": "Test location, Fixture",
+        "time": 1735819200000,
+        "updated": 1735822800000,
+        "net": "mock",
+        "type": "earthquake",
+        "magType": "ml",
+        "sig": 60,
+        "tsunami": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          20,
+          40,
+          10
+        ]
+      }
+    }
+  ]
+}

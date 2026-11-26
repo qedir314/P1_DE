@@ -1,0 +1,16 @@
+**
+!Dockerfile
+!pyproject.toml
+!src/**
+!migrations
+!migrations/*.sql
+**/.git
+**/.env
+**/.env.*
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/*.egg-info
+**/*.py[cod]
+**/data
