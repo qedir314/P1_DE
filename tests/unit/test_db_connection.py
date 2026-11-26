@@ -24,6 +24,7 @@ class FakeDriver:
         self.now = 1000.0
         self.waits = []
         self.connect_calls = []
+        self.connect_times = []
         self.outcomes = []
         # True: every attempt uses its whole connect_timeout, like a server that never answers.
         self.hang = False
@@ -42,6 +43,7 @@ class FakeDriver:
     def connect(self, **kwargs):
         # Outcomes are used in order, and the last one repeats.
         self.connect_calls.append(kwargs)
+        self.connect_times.append(self.now)
         if self.hang:
             self.now += kwargs["connect_timeout"] * self.addresses
         outcome = self.outcomes.pop(0) if len(self.outcomes) > 1 else self.outcomes[0]
@@ -101,6 +103,25 @@ def test_no_attempt_starts_after_a_late_wake_up(driver):
         connection.connect_with_retry(**ARGS, timeout_seconds=1)
 
     assert len(driver.connect_calls) == 2
+
+
+def test_slow_address_lookup_does_not_start_a_late_attempt(driver, monkeypatch):
+    lookups = []
+
+    def slow_lookup(host, port):
+        # Instant the first time, 0.6 s on every later lookup.
+        driver.now += 0.6 if lookups else 0.0
+        lookups.append(host)
+        return 1
+
+    monkeypatch.setattr(connection, "_address_count", slow_lookup)
+    driver.outcomes = [failure(), failure(), object()]
+
+    with pytest.raises(PipelineError):
+        connection.connect_with_retry(**ARGS, timeout_seconds=1)
+
+    assert len(lookups) == 1
+    assert driver.connect_times == [1000.0, 1000.5]
 
 
 @pytest.mark.parametrize(

@@ -49,6 +49,8 @@ def connect_with_retry(
     deadline = started + timeout_seconds
     delay = _INITIAL_DELAY_SECONDS
     attempt = 0
+    # Looked up once: a slow lookup inside the loop could start a retry after the deadline.
+    addresses = _address_count(host, port)
     while True:
         attempt += 1
         logger.info(
@@ -59,7 +61,6 @@ def connect_with_retry(
             user,
             attempt,
         )
-        addresses = _address_count(host, port)
         remaining = deadline - time.monotonic()
         share = math.ceil(remaining / addresses)
         attempt_timeout = max(_MIN_ATTEMPT_TIMEOUT_SECONDS, min(_ATTEMPT_TIMEOUT_SECONDS, share))
