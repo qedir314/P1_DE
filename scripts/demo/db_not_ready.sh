@@ -19,7 +19,7 @@ export POSTGRES_PASSWORD
 : > "$work_dir/demo.env"
 
 # Use the regular services without publishing ports or loading local credentials.
-cat > "$work_dir/compose.yaml" <<EOF
+cat > "$work_dir/override.yaml" <<EOF
 services:
   postgres:
     ports: !reset []
@@ -35,16 +35,21 @@ services:
     env_file: !reset []
 EOF
 
+compose=(docker compose --project-name "$project" --project-directory "$PWD"
+    --profile demo --profile manual --env-file "$work_dir/demo.env")
+
 stack() {
-    docker compose --project-name "$project" --profile demo --profile manual \
-        --env-file "$work_dir/demo.env" -f compose.yaml -f "$work_dir/compose.yaml" "$@"
+    "${compose[@]}" -f "$work_dir/compose.yaml" "$@"
 }
 
 cleanup() {
     local status=$?
-    stack down --volumes --remove-orphans || status=1
+    if [[ -s "$work_dir/compose.yaml" ]]; then
+        stack down --volumes --remove-orphans || status=1
+    fi
     docker image rm "$image" >/dev/null 2>&1 || true
-    rm -f -- "$work_dir/demo.env" "$work_dir/compose.yaml" "$recovery_log" "$timeout_log"
+    rm -f -- "$work_dir/demo.env" "$work_dir/override.yaml" "$work_dir/compose.yaml" \
+        "$recovery_log" "$timeout_log"
     rmdir -- "$work_dir"
     exit "$status"
 }
@@ -66,6 +71,8 @@ run_pipeline() {
 }
 
 printf '\nPreparing the demo database and applying migrations.\n'
+# Reuse the rendered model when Compose reloads the project for wait, start and down.
+"${compose[@]}" -f compose.yaml -f "$work_dir/override.yaml" config > "$work_dir/compose.yaml"
 stack build pipeline
 stack up -d --no-build postgres migrate mock-api
 stack wait migrate
