@@ -306,3 +306,38 @@ def test_min_interval_between_requests() -> None:
 
     assert len(requests) == 2
     assert sleeps == [0.5]
+
+
+def page(*event_ids: str) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={"features": [{"id": event_id} for event_id in event_ids]},
+    )
+
+
+def test_iter_pages_combines_three_pages_in_order() -> None:
+    client, requests, _ = make_client([page("a", "b"), page("c", "d"), page("e")])
+
+    pages = list(client.iter_pages(START, END, page_size=2))
+
+    assert [offset for offset, _ in pages] == [1, 3, 5]
+    ids = [feature["id"] for _, body in pages for feature in body["features"]]
+    assert ids == ["a", "b", "c", "d", "e"]
+    assert len(requests) == 3
+
+
+def test_iter_pages_stops_after_empty_page() -> None:
+    client, requests, _ = make_client([page("a", "b"), page()])
+
+    pages = list(client.iter_pages(START, END, page_size=2))
+
+    assert len(pages) == 2
+    assert len(requests) == 2
+
+
+def test_iter_pages_starts_at_given_offset() -> None:
+    client, requests, _ = make_client([page("a")])
+
+    list(client.iter_pages(START, END, page_size=2, start_offset=3))
+
+    assert requests[0].url.params["offset"] == "3"

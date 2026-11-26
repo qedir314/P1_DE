@@ -11,6 +11,7 @@ import logging
 import math
 import random
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
 
@@ -254,3 +255,26 @@ class UsgsClient:
                 body=body,
             )
         return count
+
+    def iter_pages(
+        self,
+        start: datetime,
+        end: datetime,
+        page_size: int = MAX_PAGE_SIZE,
+        start_offset: int = 1,
+        updated_after: datetime | None = None,
+    ) -> Iterator[tuple[int, dict[str, Any]]]:
+        """Yield each page and the offset it was requested with, until a short page."""
+        offset = start_offset
+        while True:
+            page = self.fetch_page(
+                start,
+                end,
+                limit=page_size,
+                offset=offset,
+                updated_after=updated_after,
+            )
+            yield offset, page
+            if len(page["features"]) < page_size:
+                return
+            offset += page_size
