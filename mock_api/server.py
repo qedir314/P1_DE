@@ -3,12 +3,12 @@
 import argparse
 import json
 import math
-import time
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
+from time import sleep
 from urllib.parse import parse_qsl, urlsplit
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
@@ -135,7 +135,7 @@ class MockHandler(BaseHTTPRequestHandler):
             self._reply(500, "Simulated service error")
             return
         if behavior.delay_seconds:
-            time.sleep(behavior.delay_seconds)
+            sleep(behavior.delay_seconds)
 
         params = dict(parse_qsl(url.query, keep_blank_values=True))
         try:

@@ -1,4 +1,3 @@
-import time
 from datetime import UTC, datetime
 from threading import Thread
 
@@ -50,7 +49,7 @@ def test_revised_fixture_returns_recent_updates(mock_api):
     assert updated[0]["properties"]["status"] == "reviewed"
 
 
-def test_switchable_failures_and_delay(mock_api):
+def test_switchable_failures_and_delay(mock_api, monkeypatch):
     assert mock_api.post("/control", json={"rate_limit": 2, "fail": True}).status_code == 200
     for endpoint in ("/query", "/count"):
         response = mock_api.get(endpoint)
@@ -58,9 +57,10 @@ def test_switchable_failures_and_delay(mock_api):
         assert response.headers["Retry-After"] == "1"
     assert mock_api.get("/query").status_code == 500
     assert mock_api.post("/control", json={"fail": False, "delay_seconds": 0.05}).status_code == 200
-    start = time.monotonic()
+    delays = []
+    monkeypatch.setattr("mock_api.server.sleep", delays.append)
     assert mock_api.get("/count").status_code == 200
-    assert time.monotonic() - start >= 0.05
+    assert delays == [0.05]
 
 
 def test_fixture_quality_coverage(mock_api):
