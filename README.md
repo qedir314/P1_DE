@@ -49,3 +49,32 @@ docker run --rm quake-pipeline id -u
 
 The image health check verifies that the installed pipeline and its runtime
 dependencies can be imported. Pass database configuration at runtime.
+
+## Docker Compose
+
+Copy `.env.example` to `.env` and set `POSTGRES_USER` and `POSTGRES_PASSWORD`.
+Compose sets the database host and port inside the pipeline containers to
+`postgres:5432`.
+
+```sh
+docker compose config --quiet
+docker compose up -d
+docker compose ps -a
+docker compose logs migrate
+docker compose run --rm pipeline run --mode incremental
+```
+
+The default stack starts PostgreSQL and runs migrations once the database is
+healthy. The on-demand pipeline waits for migrations to finish. `docker compose
+down` preserves the `pgdata` volume. Use `docker compose down -v` when you want
+to delete the local database and start fresh.
+
+For an offline demo, start the mock API and point a backfill at its fixtures.
+
+```sh
+docker compose --profile demo up -d mock-api
+docker compose run --rm -e USGS_BASE_URL=http://mock-api:8000 pipeline run --mode backfill --start 2025-01-01 --end 2025-01-05
+```
+
+The `scheduled` profile reserves the scheduler service for M3-08. For now, use
+the on-demand pipeline command to start runs.

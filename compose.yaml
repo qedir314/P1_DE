@@ -1,0 +1,86 @@
+x-database-env: &database-env
+  POSTGRES_DB: ${POSTGRES_DB:-quakes}
+  POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+
+x-pipeline-image: &pipeline-image
+  image: quake-pipeline:local
+  build:
+    context: .
+    args:
+      GIT_SHA: ${GIT_SHA:-}
+  pull_policy: build
+  env_file: .env
+  environment:
+    <<: *database-env
+    POSTGRES_HOST: postgres
+    POSTGRES_PORT: '5432'
+
+x-pipeline-dependencies: &pipeline-dependencies
+  postgres:
+    condition: service_healthy
+  migrate:
+    condition: service_completed_successfully
+
+services:
+  postgres:
+    image: postgres:16
+    environment: *database-env
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=40
+    mem_limit: 1g
+    shm_size: 256m
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 3s
+      timeout: 5s
+      retries: 15
+
+  migrate:
+    <<: *pipeline-image
+    command: [python, -m, quake_pipeline.db.migrate]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+
+  pipeline:
+    <<: *pipeline-image
+    profiles: [manual]
+    entrypoint: [python, -m, quake_pipeline]
+    command: [run, --mode, incremental]
+    depends_on: *pipeline-dependencies
+
+  scheduler:
+    <<: *pipeline-image
+    profiles: [scheduled]
+    entrypoint: [python, -m, quake_pipeline]
+    # M3-08 supplies the cron command and restart policy.
+    command: [--help]
+    depends_on: *pipeline-dependencies
+
+  mock-api:
+    image: python:3.12-slim-bookworm
+    profiles: [demo]
+    working_dir: /app
+    command: [python, -m, mock_api, --host, 0.0.0.0]
+    environment:
+      PYTHONDONTWRITEBYTECODE: '1'
+    ports:
+      - '127.0.0.1:8000:8000'
+    volumes:
+      - ./mock_api:/app/mock_api:ro
+      - ./tests/fixtures:/app/tests/fixtures:ro
+
+volumes:
+  pgdata:
