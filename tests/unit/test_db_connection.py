@@ -12,7 +12,7 @@ ARGS = {
     "port": 5432,
     "dbname": "quakes",
     "user": "quake",
-    "password": "pw",
+    "password": "pw",  # pragma: allowlist secret
 }
 
 
@@ -123,7 +123,7 @@ def test_connect_arguments(driver):
     assert kwargs["port"] == 5432
     assert kwargs["dbname"] == "quakes"
     assert kwargs["user"] == "quake"
-    assert kwargs["password"] == "pw"
+    assert kwargs["password"] == "pw"  # pragma: allowlist secret
     assert kwargs["autocommit"] is True
     assert kwargs["connect_timeout"] == 5
     assert "timezone=UTC" in kwargs["options"]
@@ -145,7 +145,7 @@ def test_logs_each_attempt_at_info(driver, caplog):
 
 def test_password_never_in_logs_or_error(driver, caplog):
     caplog.set_level(logging.DEBUG)
-    password = "s3cret-do-not-log"
+    password = "s3cret-do-not-log"  # pragma: allowlist secret
     driver.outcomes = [failure(f"password {password} rejected\nsecond line")]
 
     with pytest.raises(PipelineError) as error:
@@ -185,7 +185,7 @@ def test_get_connection_uses_settings(monkeypatch, fresh_settings):
         "port": 5433,
         "dbname": "quakes_test",
         "user": "quake",
-        "password": "pw-from-env",
+        "password": "pw-from-env",  # pragma: allowlist secret
         "timeout_seconds": 7,
     }
     assert type(received["password"]) is str

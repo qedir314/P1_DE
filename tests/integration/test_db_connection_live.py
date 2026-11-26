@@ -50,7 +50,7 @@ def test_real_driver_error_is_retried_until_timeout():
             port=free_port(),
             dbname="quakes_test",
             user="nobody",
-            password="not-used",
+            password="not-used",  # pragma: allowlist secret
             timeout_seconds=1,
         )
 
