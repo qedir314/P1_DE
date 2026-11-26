@@ -8,6 +8,8 @@ pass their settings in and the one bridge to the settings is ``from_settings``.
 """
 
 import logging
+import math
+import random
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -18,7 +20,12 @@ from quake_pipeline.errors import PipelineError
 
 MAX_PAGE_SIZE = 1000
 REQUEST_TIMEOUT_SECONDS = 30.0
+BACKOFF_BASE_SECONDS = 1.0
+BACKOFF_CAP_SECONDS = 60.0
+MAX_RETRY_AFTER_SECONDS = 120.0
 MAX_BODY_CHARS = 500
+
+_SHORT_LIVED_ERRORS = (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError)
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +45,29 @@ def format_time(dt: datetime) -> str:
         raise ValueError("format_time needs a timezone-aware datetime")
     utc = dt.astimezone(UTC)
     return utc.strftime("%Y-%m-%dT%H:%M:%S.") + f"{utc.microsecond // 1000:03d}"
+
+
+def backoff_delay(
+    retry_number: int,
+    base: float = BACKOFF_BASE_SECONDS,
+    cap: float = BACKOFF_CAP_SECONDS,
+) -> float:
+    """Return the exponential backoff for a retry, with up to 25 % jitter."""
+    delay = min(cap, base * 2 ** (retry_number - 1))
+    return delay * (1 + random.uniform(0, 0.25))
+
+
+def parse_retry_after(value: str | None) -> float | None:
+    """Read a Retry-After header in seconds; None for dates or unusable values."""
+    if value is None:
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        return None
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return seconds
 
 
 def _json_body(response: httpx.Response, endpoint: str) -> dict[str, Any]:
@@ -100,21 +130,56 @@ class UsgsClient:
         self.close()
 
     def _get(self, endpoint: str, params: dict[str, Any]) -> httpx.Response:
-        """Send one request and return the response, or raise UsgsApiError."""
+        """Send one request, retrying short-lived failures with backoff."""
         url = self.base_url + endpoint
-        logger.debug("GET %s offset=%s", endpoint, params.get("offset"))
-        try:
-            response = self._client.get(url, params=params)
-        except httpx.HTTPError as error:
-            raise UsgsApiError(f"GET {endpoint} failed: {error}") from error
-        if response.status_code == 200:
-            return response
-        body = response.text[:MAX_BODY_CHARS]
-        raise UsgsApiError(
-            f"GET {endpoint} returned HTTP {response.status_code}: {body}",
-            status_code=response.status_code,
-            body=body,
-        )
+        attempts = self.max_retries + 1
+        last_problem = ""
+        last_status: int | None = None
+        last_error: Exception | None = None
+        for attempt in range(1, attempts + 1):
+            logger.debug("GET %s offset=%s attempt=%s", endpoint, params.get("offset"), attempt)
+            response: httpx.Response | None = None
+            try:
+                response = self._client.get(url, params=params)
+            except _SHORT_LIVED_ERRORS as error:
+                last_problem = f"{type(error).__name__}: {error}"
+                last_status = None
+                last_error = error
+            except httpx.HTTPError as error:
+                raise UsgsApiError(f"GET {endpoint} failed: {error}") from error
+            else:
+                if response.status_code == 200:
+                    return response
+                if response.status_code == 429 or 500 <= response.status_code <= 599:
+                    last_problem = f"HTTP {response.status_code}"
+                    last_status = response.status_code
+                    last_error = None
+                else:
+                    body = response.text[:MAX_BODY_CHARS]
+                    raise UsgsApiError(
+                        f"GET {endpoint} returned HTTP {response.status_code}: {body}",
+                        status_code=response.status_code,
+                        body=body,
+                    )
+            if attempt == attempts:
+                break
+            delay = backoff_delay(attempt)
+            if response is not None:
+                retry_after = parse_retry_after(response.headers.get("Retry-After"))
+                if retry_after is not None:
+                    delay = min(max(delay, retry_after), MAX_RETRY_AFTER_SECONDS)
+            logger.warning(
+                "GET %s attempt %s failed (%s); retrying in %.2f s",
+                endpoint,
+                attempt,
+                last_problem,
+                delay,
+            )
+            self._sleep(delay)
+        message = f"GET {endpoint} failed after {attempts} requests: {last_problem}"
+        if last_error is not None:
+            raise UsgsApiError(message) from last_error
+        raise UsgsApiError(message, status_code=last_status)
 
     def fetch_page(
         self,

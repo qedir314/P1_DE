@@ -1,10 +1,19 @@
+import time
 from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
+from typing import Any
 
 import httpx
 import pytest
 
-from quake_pipeline.ingestion.client import UsgsApiError, UsgsClient, format_time
+from quake_pipeline.ingestion.client import (
+    BACKOFF_CAP_SECONDS,
+    UsgsApiError,
+    UsgsClient,
+    backoff_delay,
+    format_time,
+    parse_retry_after,
+)
 
 START = datetime(2025, 6, 1, tzinfo=UTC)
 END = datetime(2025, 6, 2, tzinfo=UTC)
@@ -16,8 +25,11 @@ def make_client(
     max_retries: int = 5,
     min_request_interval: float = 0.0,
     base_url: str = "http://usgs.test",
-) -> tuple[UsgsClient, list[httpx.Request]]:
+    sleep: Any = None,
+    clock: Any = None,
+) -> tuple[UsgsClient, list[httpx.Request], list[float]]:
     requests: list[httpx.Request] = []
+    sleeps: list[float] = []
     queue = list(responses)
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -28,13 +40,18 @@ def make_client(
         assert isinstance(result, httpx.Response)
         return result
 
+    def record_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
     client = UsgsClient(
         base_url=base_url,
         max_retries=max_retries,
         min_request_interval=min_request_interval,
         transport=httpx.MockTransport(handler),
+        sleep=sleep or record_sleep,
+        clock=clock or time.monotonic,
     )
-    return client, requests
+    return client, requests, sleeps
 
 
 def test_format_time_converts_to_utc() -> None:
@@ -54,7 +71,7 @@ def test_format_time_pads_milliseconds() -> None:
 
 
 def test_fetch_page_sends_expected_params() -> None:
-    client, requests = make_client([httpx.Response(200, json={"features": []})])
+    client, requests, _ = make_client([httpx.Response(200, json={"features": []})])
 
     page = client.fetch_page(START, END, limit=5)
 
@@ -73,7 +90,7 @@ def test_fetch_page_sends_expected_params() -> None:
 
 
 def test_fetch_page_sends_updatedafter_when_given() -> None:
-    client, requests = make_client([httpx.Response(200, json={"features": []})])
+    client, requests, _ = make_client([httpx.Response(200, json={"features": []})])
 
     client.fetch_page(START, END, limit=5, updated_after=datetime(2025, 5, 1, tzinfo=UTC))
 
@@ -89,7 +106,7 @@ def test_fetch_page_rejects_bad_arguments() -> None:
         {"limit": 5, "start": datetime(2025, 6, 1), "end": datetime(2025, 6, 2)},
     )
     for case in cases:
-        client, requests = make_client([])
+        client, requests, _ = make_client([])
         kwargs = {"limit": 5, "start": START, "end": END, **case}
         with pytest.raises(ValueError):
             client.fetch_page(**kwargs)
@@ -97,7 +114,7 @@ def test_fetch_page_rejects_bad_arguments() -> None:
 
 
 def test_fetch_page_handles_trailing_slash_in_base_url() -> None:
-    client, requests = make_client(
+    client, requests, _ = make_client(
         [httpx.Response(200, json={"features": []})], base_url="http://usgs.test/"
     )
 
@@ -108,7 +125,7 @@ def test_fetch_page_handles_trailing_slash_in_base_url() -> None:
 
 def test_http_400_raises_immediately_with_body() -> None:
     body = "Error 400: Bad Request\nBad offset value"
-    client, requests = make_client([httpx.Response(400, text=body)])
+    client, requests, _ = make_client([httpx.Response(400, text=body)])
 
     with pytest.raises(UsgsApiError) as raised:
         client.fetch_page(START, END, limit=5)
@@ -120,19 +137,21 @@ def test_http_400_raises_immediately_with_body() -> None:
 
 
 def test_invalid_body_raises() -> None:
-    not_json, requests = make_client([httpx.Response(200, text="not json")])
+    not_json, requests, _ = make_client([httpx.Response(200, text="not json")])
     with pytest.raises(UsgsApiError):
         not_json.fetch_page(START, END, limit=5)
     assert len(requests) == 1
 
-    no_features, requests = make_client([httpx.Response(200, json={})])
+    no_features, requests, _ = make_client([httpx.Response(200, json={})])
     with pytest.raises(UsgsApiError):
         no_features.fetch_page(START, END, limit=5)
     assert len(requests) == 1
 
 
 def test_count_returns_integer() -> None:
-    client, requests = make_client([httpx.Response(200, json={"count": 288, "maxAllowed": 20000})])
+    client, requests, _ = make_client(
+        [httpx.Response(200, json={"count": 288, "maxAllowed": 20000})]
+    )
 
     assert client.count(START, END) == 288
     assert requests[0].url.path == "/count"
@@ -140,7 +159,7 @@ def test_count_returns_integer() -> None:
 
 
 def test_count_rejects_bad_body() -> None:
-    client, requests = make_client([httpx.Response(200, json={"count": "288"})])
+    client, requests, _ = make_client([httpx.Response(200, json={"count": "288"})])
 
     with pytest.raises(UsgsApiError):
         client.count(START, END)
@@ -161,3 +180,96 @@ def test_from_settings_reads_usgs_values() -> None:
         assert client.min_request_interval == 0.25
     finally:
         client.close()
+
+
+def test_backoff_delay_grows_and_is_capped() -> None:
+    assert 1.0 <= backoff_delay(1) <= 1.25
+    assert 2.0 <= backoff_delay(2) <= 2.5
+    assert backoff_delay(20) <= BACKOFF_CAP_SECONDS * 1.25
+
+
+def test_parse_retry_after() -> None:
+    assert parse_retry_after("7") == 7.0
+    for value in (None, "-1", "abc", "nan", "inf", "Wed, 21 Oct 2015 07:28:00 GMT"):
+        assert parse_retry_after(value) is None
+
+
+def test_two_429_then_success_waits_grow() -> None:
+    client, requests, sleeps = make_client(
+        [
+            httpx.Response(429),
+            httpx.Response(429),
+            httpx.Response(200, json={"features": []}),
+        ]
+    )
+
+    page = client.fetch_page(START, END, limit=5)
+
+    assert page == {"features": []}
+    assert len(requests) == 3
+    assert len(sleeps) == 2
+    assert sleeps[1] > sleeps[0]
+
+
+def test_retry_after_header_is_respected() -> None:
+    client, requests, sleeps = make_client(
+        [
+            httpx.Response(429, headers={"Retry-After": "7"}),
+            httpx.Response(200, json={"features": []}),
+        ]
+    )
+
+    client.fetch_page(START, END, limit=5)
+
+    assert sleeps == [7.0]
+    assert len(requests) == 2
+
+
+def test_retry_after_is_capped() -> None:
+    client, _, sleeps = make_client(
+        [
+            httpx.Response(429, headers={"Retry-After": "3600"}),
+            httpx.Response(200, json={"features": []}),
+        ]
+    )
+
+    client.fetch_page(START, END, limit=5)
+
+    assert sleeps == [120.0]
+
+
+def test_permanent_500_raises_after_max_retries() -> None:
+    client, requests, sleeps = make_client([httpx.Response(500, text="boom")] * 4, max_retries=3)
+
+    with pytest.raises(UsgsApiError) as raised:
+        client.fetch_page(START, END, limit=5)
+
+    assert raised.value.status_code == 500
+    assert len(requests) == 4
+    assert len(sleeps) == 3
+
+
+def test_timeout_is_retried() -> None:
+    client, requests, _ = make_client(
+        [httpx.ConnectTimeout("boom"), httpx.Response(200, json={"features": []})]
+    )
+
+    page = client.fetch_page(START, END, limit=5)
+
+    assert page == {"features": []}
+    assert len(requests) == 2
+
+
+def test_connection_error_gives_up_with_cause() -> None:
+    second = httpx.ConnectError("boom again")
+    client, requests, _ = make_client(
+        [httpx.ConnectError("boom"), second],
+        max_retries=1,
+    )
+
+    with pytest.raises(UsgsApiError) as raised:
+        client.fetch_page(START, END, limit=5)
+
+    assert raised.value.status_code is None
+    assert raised.value.__cause__ is second
+    assert len(requests) == 2
