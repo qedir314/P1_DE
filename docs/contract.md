@@ -168,8 +168,8 @@ python -m quake_pipeline run --mode backfill --start 2018-01-01 --end 2025-12-31
 **Rules every step must follow**
 
 1. Idempotent. Running the same command twice leaves the pipeline data (bronze, silver, gold,
-   checkpoints and watermarks) with the same rows. Run history (`ops.pipeline_runs`,
-   `ops.schema_drift_events`) records every invocation.
+   checkpoints and watermarks) with the same rows. `ops.pipeline_runs` gains one row for each run
+   that starts, and `ops.schema_drift_events` gains rows only when an API change is detected.
 2. Each step commits its own work in one transaction together with its progress marker
    (checkpoint or watermark). A crash can never leave data written without the marker, or the
    marker without the data.
