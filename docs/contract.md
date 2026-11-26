@@ -7,7 +7,7 @@ all three members approve, because every module depends on them.
 Everything not listed here (indexes, partitioning, internal helpers, file-private functions) belongs
 to the module owner and can change freely.
 
-Status: **draft, not yet approved by the team.**
+Status: **approved by the team on 26 Nov 2026.**
 
 ## 1. Roles
 
