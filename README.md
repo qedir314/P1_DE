@@ -92,5 +92,18 @@ docker compose --profile demo up -d mock-api
 docker compose run --rm -e USGS_BASE_URL=http://mock-api:8000 pipeline run --mode backfill --start 2025-01-01 --end 2025-01-05
 ```
 
-The `scheduled` profile reserves the scheduler service for M3-08. For now, use
-the on-demand pipeline command to start runs.
+### Scheduled runs
+
+The `scheduled` profile runs incremental loads hourly in UTC by default. To
+change the schedule, set a five-field cron expression in `.env`. For example,
+`SCHEDULE_CRON="* * * * *"` runs once per minute.
+
+```sh
+docker compose --profile scheduled up -d scheduler
+docker compose logs -f scheduler
+```
+
+After editing `.env`, run the `up` command again to apply the new schedule.
+Scheduled runs use the same database lock as manual runs. If a run is already
+active, the scheduler logs the skipped start. Docker restarts the scheduler
+after a crash unless it was explicitly stopped.
