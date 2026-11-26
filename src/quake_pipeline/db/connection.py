@@ -1,6 +1,7 @@
 """Open PostgreSQL connections, waiting for a database that is still starting."""
 
 import logging
+import math
 import time
 
 import psycopg
@@ -13,6 +14,8 @@ logger = logging.getLogger(__name__)
 _INITIAL_DELAY_SECONDS = 0.5
 _MAX_DELAY_SECONDS = 5.0
 _ATTEMPT_TIMEOUT_SECONDS = 5
+# libpq treats a connect_timeout below 2 seconds as 2 seconds.
+_MIN_ATTEMPT_TIMEOUT_SECONDS = 2
 
 
 def get_connection() -> psycopg.Connection:
@@ -34,9 +37,10 @@ def connect_with_retry(
     """Connect, retrying with growing waits until the database answers or the timeout passes.
 
     The waits are 0.5, 1, 2, 4, 5, 5, ... seconds, and the last one is cut to the time left.
-    The deadline is checked between attempts, so the function can end up to one attempt after
-    it: each attempt waits at most 5 seconds per address the host name resolves to (for
-    example two for localhost, IPv6 and IPv4). Raises PipelineError when the time is up.
+    Each attempt may also use only the time left (5 seconds at most, 2 at least, the libpq
+    minimum), per address the host name resolves to (for example two for localhost, IPv6 and
+    IPv4). So the function ends at most about 2 seconds per address after the deadline.
+    Raises PipelineError when the time is up.
     """
     started = time.monotonic()
     deadline = started + timeout_seconds
@@ -52,6 +56,10 @@ def connect_with_retry(
             user,
             attempt,
         )
+        remaining = deadline - time.monotonic()
+        attempt_timeout = max(
+            _MIN_ATTEMPT_TIMEOUT_SECONDS, min(_ATTEMPT_TIMEOUT_SECONDS, math.ceil(remaining))
+        )
         try:
             conn = psycopg.connect(
                 host=host,
@@ -60,7 +68,7 @@ def connect_with_retry(
                 user=user,
                 password=password,
                 autocommit=True,
-                connect_timeout=_ATTEMPT_TIMEOUT_SECONDS,
+                connect_timeout=attempt_timeout,
                 options="-c timezone=UTC",
             )
         except psycopg.OperationalError as exc:

@@ -17,13 +17,15 @@ ARGS = {
 
 
 class FakeDriver:
-    """Fake clock, sleep and connect: time moves only when the code sleeps."""
+    """Fake clock, sleep and connect: time moves only when the code sleeps or an attempt hangs."""
 
     def __init__(self):
         self.now = 1000.0
         self.waits = []
         self.connect_calls = []
         self.outcomes = []
+        # True: every attempt uses its whole connect_timeout, like a server that never answers.
+        self.hang = False
 
     def monotonic(self):
         return self.now
@@ -35,6 +37,8 @@ class FakeDriver:
     def connect(self, **kwargs):
         # Outcomes are used in order, and the last one repeats.
         self.connect_calls.append(kwargs)
+        if self.hang:
+            self.now += kwargs["connect_timeout"]
         outcome = self.outcomes.pop(0) if len(self.outcomes) > 1 else self.outcomes[0]
         if isinstance(outcome, Exception):
             raise outcome
@@ -78,6 +82,22 @@ def test_last_wait_is_cut_to_time_left(driver):
 
     assert driver.waits == [0.5, 1, 1.5]
     assert len(driver.connect_calls) == 4
+
+
+@pytest.mark.parametrize(
+    ("timeout", "attempt_timeouts", "elapsed"),
+    [(1, [2], 2), (7, [5, 2], 7.5), (60, [5] * 7 + [3], 60.5)],
+)
+def test_attempts_use_only_the_time_left(driver, timeout, attempt_timeouts, elapsed):
+    driver.hang = True
+    driver.outcomes = [failure("connection timeout expired")]
+
+    with pytest.raises(PipelineError):
+        connection.connect_with_retry(**ARGS, timeout_seconds=timeout)
+
+    assert [call["connect_timeout"] for call in driver.connect_calls] == attempt_timeouts
+    assert driver.now - 1000.0 == elapsed
+    assert elapsed <= timeout + 2
 
 
 def test_raises_pipeline_error_after_timeout(driver):
