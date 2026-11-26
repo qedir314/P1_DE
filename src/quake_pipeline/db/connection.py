@@ -5,6 +5,7 @@ import time
 
 import psycopg
 
+from quake_pipeline.config import get_settings
 from quake_pipeline.errors import PipelineError
 
 logger = logging.getLogger(__name__)
@@ -12,6 +13,19 @@ logger = logging.getLogger(__name__)
 _INITIAL_DELAY_SECONDS = 0.5
 _MAX_DELAY_SECONDS = 5.0
 _ATTEMPT_TIMEOUT_SECONDS = 5
+
+
+def get_connection() -> psycopg.Connection:
+    """Open a new autocommit UTC connection from the settings. The caller closes it."""
+    settings = get_settings()
+    return connect_with_retry(
+        host=settings.postgres_host,
+        port=settings.postgres_port,
+        dbname=settings.postgres_db,
+        user=settings.postgres_user,
+        password=settings.postgres_password.get_secret_value(),
+        timeout_seconds=settings.db_connect_timeout_seconds,
+    )
 
 
 def connect_with_retry(

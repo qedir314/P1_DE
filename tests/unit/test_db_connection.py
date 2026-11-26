@@ -3,6 +3,7 @@ import logging
 import psycopg
 import pytest
 
+from quake_pipeline.config import get_settings
 from quake_pipeline.db import connection
 from quake_pipeline.errors import PipelineError
 
@@ -153,3 +154,38 @@ def test_password_never_in_logs_or_error(driver, caplog):
     assert password not in caplog.text
     assert password not in str(error.value)
     assert "password *** rejected second line" in str(error.value)
+
+
+@pytest.fixture
+def fresh_settings():
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+def test_get_connection_uses_settings(monkeypatch, fresh_settings):
+    monkeypatch.setenv("POSTGRES_HOST", "db.example")
+    monkeypatch.setenv("POSTGRES_PORT", "5433")
+    monkeypatch.setenv("POSTGRES_DB", "quakes_test")
+    monkeypatch.setenv("POSTGRES_USER", "quake")
+    monkeypatch.setenv("POSTGRES_PASSWORD", "pw-from-env")
+    monkeypatch.setenv("DB_CONNECT_TIMEOUT_SECONDS", "7")
+    received = {}
+    conn = object()
+
+    def record(**kwargs):
+        received.update(kwargs)
+        return conn
+
+    monkeypatch.setattr(connection, "connect_with_retry", record)
+
+    assert connection.get_connection() is conn
+    assert received == {
+        "host": "db.example",
+        "port": 5433,
+        "dbname": "quakes_test",
+        "user": "quake",
+        "password": "pw-from-env",
+        "timeout_seconds": 7,
+    }
+    assert type(received["password"]) is str
