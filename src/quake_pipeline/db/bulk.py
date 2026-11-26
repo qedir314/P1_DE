@@ -32,8 +32,9 @@ def bulk_upsert(
     batch, also when the new values equal the old ones.
 
     When the same key appears twice in `rows`, the first row wins in "do nothing" mode and the
-    last row wins in update mode, as row-by-row statements in input order would do. Rows with
-    NULL in a conflict column are treated as one key. A plain dict value is stored as JSONB.
+    last row wins in update mode, as row-by-row statements in input order would do. A row with
+    NULL in a conflict column raises ValueError: a unique key treats NULLs as distinct, so the
+    same row would be inserted again on every call. A plain dict value is stored as JSONB.
     """
     schema, name = _validate_arguments(table, columns, conflict_columns, update_columns)
     if conn.autocommit and conn.info.transaction_status == TransactionStatus.IDLE:
@@ -45,6 +46,7 @@ def bulk_upsert(
     column_list = sql.SQL(", ").join(map(sql.Identifier, columns))
     stage_columns = sql.SQL(", ").join(map(sql.Identifier, [*columns, "_row_no"]))
     key_list = sql.SQL(", ").join(map(sql.Identifier, conflict_columns))
+    key_positions = [columns.index(column) for column in conflict_columns]
 
     with conn.cursor() as cursor:
         # CREATE TABLE AS copies names and types only: no NOT NULL, default or identity.
@@ -63,6 +65,8 @@ def bulk_upsert(
             for row_no, row in enumerate(rows):
                 if len(row) != len(columns):
                     raise ValueError(f"Row {row_no} has {len(row)} values, expected {len(columns)}")
+                if any(row[position] is None for position in key_positions):
+                    raise ValueError(f"Row {row_no} has NULL in a conflict column")
                 values = [Jsonb(value) if type(value) is dict else value for value in row]
                 copy.write_row([*values, row_no])
                 staged += 1

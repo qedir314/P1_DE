@@ -140,6 +140,22 @@ def test_row_with_wrong_length_raises_value_error(tables):
     assert content(tables) == []
 
 
+def test_null_conflict_key_raises_value_error(tables):
+    with pytest.raises(ValueError, match="Row 1 has NULL in a conflict column"):
+        load(tables, [row("a"), row(None)])
+
+    assert content(tables) == []
+
+
+def test_null_in_part_of_a_composite_key_raises_value_error(tables):
+    pair = {"table": "pg_temp.bulk_pair", "columns": ["a", "b", "value"], "keys": ("a", "b")}
+
+    with pytest.raises(ValueError, match="Row 1 has NULL in a conflict column"):
+        load(tables, [("x", 1, "ok"), ("x", None, "bad")], **pair)
+
+    assert tables.execute("SELECT count(*) FROM bulk_pair").fetchone()[0] == 0
+
+
 def test_composite_conflict_key(tables):
     pair = {"table": "pg_temp.bulk_pair", "columns": ["a", "b", "value"], "keys": ("a", "b")}
 
