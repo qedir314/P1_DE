@@ -7,7 +7,7 @@ all three members approve, because every module depends on them.
 Everything not listed here (indexes, partitioning, internal helpers, file-private functions) belongs
 to the module owner and can change freely.
 
-Status: **draft, not yet approved by the team.**
+Status: **approved by the team on 26 Nov 2026.**
 
 ## 1. Roles
 
@@ -167,7 +167,9 @@ python -m quake_pipeline run --mode backfill --start 2018-01-01 --end 2025-12-31
 
 **Rules every step must follow**
 
-1. Idempotent. Running the same command twice leaves every table with the same rows.
+1. Idempotent. Running the same command twice leaves the pipeline data (bronze, silver, gold,
+   checkpoints and watermarks) with the same rows. `ops.pipeline_runs` gains one row for each run
+   that starts, and `ops.schema_drift_events` gains rows only when an API change is detected.
 2. Each step commits its own work in one transaction together with its progress marker
    (checkpoint or watermark). A crash can never leave data written without the marker, or the
    marker without the data.
@@ -197,6 +199,8 @@ def bulk_upsert(
     update_columns: list[str] | None = None,   # None means ON CONFLICT DO NOTHING
 ) -> int: ...                        # rows inserted or updated
 #     COPY into a temporary table, then one INSERT ... ON CONFLICT. Does not commit.
+#     Must run inside `with conn.transaction():` (RuntimeError on an idle autocommit connection).
+#     Conflict-key values must not be NULL (ValueError).
 
 # M1  quake_pipeline/ingestion/ingest.py
 def ingest(conn, run_id: UUID, mode: str, window_start: datetime, window_end: datetime) -> dict[str, int]: ...
@@ -404,10 +408,11 @@ same rows.
 When an event is revised, the loader opens a new `dim_earthquake` version, closes the old one, and
 updates the fact row (measures and `earthquake_key`) in the same transaction.
 
-**Open design point for M2.** `dim_earthquake` has the same grain as the fact, so it is as large as
-the fact. The upside is that its changes are real and come from the API. The alternative is a small
-SCD2 dimension such as `dim_network` fed from a seed file, where changes can only be simulated. This
-draft picks `dim_earthquake`; M2 decides and must be able to defend the choice.
+**SCD2 choice (M2).** `gold.dim_earthquake` is the SCD Type 2 dimension. The fact has one row per
+earthquake event; the dimension has one row per version of an event, so a revised event has several
+dimension rows and the dimension can grow larger than the fact. Its versions are real revisions from
+the API. A small SCD2 dimension such as `dim_network` fed from a seed file was rejected, because its
+changes could only be simulated.
 
 ## 8. Quality rules
 
