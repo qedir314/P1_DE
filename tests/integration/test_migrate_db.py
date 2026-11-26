@@ -7,7 +7,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from quake_pipeline.db.migrate import MigrationError, run_migrations
+from quake_pipeline.db.migrate import MigrationError, _connect_from_env, run_migrations
 
 pytestmark = pytest.mark.integration
 
@@ -193,3 +193,24 @@ def test_db_conn_is_migrated_utc_autocommit(db_conn):
     assert "001_schemas.sql" in recorded(db_conn)
     assert db_conn.execute("SHOW timezone").fetchone()[0] == "UTC"
     assert db_conn.autocommit is True
+
+
+def test_db_conn_checks_its_own_database(_migrated_database, monkeypatch, request):
+    # POSTGRES_DB changes after the session check: db_conn must still refuse to empty it.
+    name = f"migrate_guard_{uuid.uuid4().hex}"
+    admin = _connect_from_env()
+    admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    try:
+        with connect_to(admin, dbname=name) as other:
+            other.execute("CREATE SCHEMA bronze")
+            other.execute("CREATE TABLE bronze.sentinel (id INT)")
+            other.execute("INSERT INTO bronze.sentinel VALUES (1)")
+            monkeypatch.setenv("POSTGRES_DB", name)
+
+            with pytest.raises(pytest.exit.Exception, match="_test"):
+                request.getfixturevalue("db_conn")
+
+            assert other.execute("SELECT count(*) FROM bronze.sentinel").fetchone()[0] == 1
+    finally:
+        admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+        admin.close()
