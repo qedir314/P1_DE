@@ -7,6 +7,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from quake_pipeline.config import get_settings
 from quake_pipeline.db.migrate import MigrationError, _connect_from_env, run_migrations
 
 pytestmark = pytest.mark.integration
@@ -206,11 +207,13 @@ def test_db_conn_checks_its_own_database(_migrated_database, monkeypatch, reques
             other.execute("CREATE TABLE bronze.sentinel (id INT)")
             other.execute("INSERT INTO bronze.sentinel VALUES (1)")
             monkeypatch.setenv("POSTGRES_DB", name)
+            get_settings.cache_clear()
 
             with pytest.raises(pytest.exit.Exception, match="_test"):
                 request.getfixturevalue("db_conn")
 
             assert other.execute("SELECT count(*) FROM bronze.sentinel").fetchone()[0] == 1
     finally:
+        get_settings.cache_clear()
         admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
         admin.close()

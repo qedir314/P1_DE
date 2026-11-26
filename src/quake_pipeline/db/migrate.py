@@ -2,7 +2,6 @@
 
 import hashlib
 import logging
-import os
 import re
 import sys
 import time
@@ -11,6 +10,7 @@ from typing import NamedTuple
 
 import psycopg
 
+from quake_pipeline.config import get_migrations_directory, get_settings, setup_logging
 from quake_pipeline.errors import PipelineError
 
 logger = logging.getLogger(__name__)
@@ -38,7 +38,7 @@ def run_migrations(conn: psycopg.Connection, directory: str | Path | None = None
         raise MigrationError("The migration runner cannot run inside an open transaction")
 
     if directory is None:
-        directory = os.environ.get("MIGRATIONS_DIR") or "./migrations"
+        directory = get_migrations_directory()
     migrations = [_read_migration(path) for path in _list_migration_files(Path(directory))]
 
     # The lock belongs to the session, so it covers all the transactions below. If this process
@@ -136,15 +136,13 @@ def _apply(conn: psycopg.Connection, migration: Migration) -> None:
 
 # Replaced by get_connection() in M2-02.
 def _connect_from_env() -> psycopg.Connection:
-    for name in ("POSTGRES_USER", "POSTGRES_PASSWORD"):
-        if not os.environ.get(name):
-            raise MigrationError(f"Required environment variable {name} is not set")
+    settings = get_settings()
     conn = psycopg.connect(
-        host=os.environ.get("POSTGRES_HOST", "postgres"),
-        port=os.environ.get("POSTGRES_PORT", "5432"),
-        dbname=os.environ.get("POSTGRES_DB", "quakes"),
-        user=os.environ["POSTGRES_USER"],
-        password=os.environ["POSTGRES_PASSWORD"],
+        host=settings.postgres_host,
+        port=settings.postgres_port,
+        dbname=settings.postgres_db,
+        user=settings.postgres_user,
+        password=settings.postgres_password.get_secret_value(),
         autocommit=True,
     )
     conn.execute("SET TIME ZONE 'UTC'")
@@ -153,9 +151,9 @@ def _connect_from_env() -> psycopg.Connection:
 
 def main() -> int:
     """Migrate the database named by the POSTGRES_* variables and return the exit code."""
-    logging.basicConfig(level=logging.INFO)
     conn = None
     try:
+        setup_logging(get_settings())
         conn = _connect_from_env()
         applied = run_migrations(conn)
     except (PipelineError, psycopg.Error) as exc:

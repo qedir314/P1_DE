@@ -31,6 +31,9 @@ Run `python -m quake_pipeline.config` to validate the variables in the process
 environment. If you keep values in `.env`, load them into the environment before
 running this command.
 
-At startup, call `load_settings()` and pass the returned settings to the modules
-that need them. Call `setup_logging(settings)` once at startup. To attach a run ID
-to an event, pass `extra={"run_id": run_id}` to the logger.
+At startup, call `setup_logging(get_settings())`. Pipeline modules use `get_settings()`
+to access the same settings for the life of the process. Tests can clear the cache
+with `get_settings.cache_clear()` after changing environment variables.
+
+Call `set_run_id(run_id)` when a pipeline run starts and `set_run_id(None)` when it
+ends. Log events in the current context pick up that ID automatically.

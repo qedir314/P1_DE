@@ -6,7 +6,8 @@ from uuid import uuid4
 
 import pytest
 
-from quake_pipeline.config import Settings, SettingsError, load_settings
+from quake_pipeline.config import Settings, SettingsError, get_settings, load_settings
+from quake_pipeline.errors import PipelineError
 
 
 @pytest.fixture
@@ -16,7 +17,9 @@ def configured_environment(monkeypatch):
     credential = f"synthetic-{uuid4()}"
     monkeypatch.setenv("POSTGRES_USER", "quake_test")
     monkeypatch.setenv("POSTGRES_PASSWORD", credential)
-    return credential
+    get_settings.cache_clear()
+    yield credential
+    get_settings.cache_clear()
 
 
 def test_contract_defaults(configured_environment):
@@ -66,19 +69,43 @@ def test_environment_overrides(configured_environment, monkeypatch):
     assert settings.log_level == "DEBUG"
 
 
+def test_get_settings_reuses_the_process_settings(configured_environment, monkeypatch):
+    settings = get_settings()
+    monkeypatch.setenv("POSTGRES_HOST", "different-host")
+
+    assert get_settings() is settings
+    assert get_settings().postgres_host == "postgres"
+
+    get_settings.cache_clear()
+
+    assert get_settings().postgres_host == "different-host"
+
+
+def test_empty_optional_variables_use_defaults(configured_environment, monkeypatch):
+    monkeypatch.setenv("POSTGRES_HOST", "")
+    monkeypatch.setenv("USGS_PAGE_SIZE", "")
+
+    settings = get_settings()
+
+    assert settings.postgres_host == "postgres"
+    assert settings.usgs_page_size == 1000
+
+
 @pytest.mark.parametrize("variable", ["POSTGRES_USER", "POSTGRES_PASSWORD"])
 def test_missing_required_variable(configured_environment, monkeypatch, variable):
     monkeypatch.delenv(variable)
 
-    with pytest.raises(SettingsError, match=rf"\b{variable} is required\b"):
-        load_settings()
+    with pytest.raises(PipelineError, match=rf"\b{variable} is required\b") as error:
+        get_settings()
+
+    assert isinstance(error.value, SettingsError)
 
 
 def test_empty_password_is_rejected(configured_environment, monkeypatch):
     monkeypatch.setenv("POSTGRES_PASSWORD", "")
 
-    with pytest.raises(SettingsError, match="POSTGRES_PASSWORD"):
-        load_settings()
+    with pytest.raises(SettingsError, match="POSTGRES_PASSWORD is required"):
+        get_settings()
 
 
 def test_page_size_limit_rejects_unsafe_value(configured_environment, monkeypatch):
@@ -103,36 +130,58 @@ def test_startup_error_has_no_traceback(configured_environment, monkeypatch):
     ]
 
 
-def test_logging_is_single_line_and_redacts_password(configured_environment):
+def test_logging_is_single_line_and_propagates_run_id(configured_environment):
     script = """\
 import logging
 from uuid import UUID
 
-from quake_pipeline.config import load_settings, setup_logging
+from quake_pipeline.config import get_settings, set_run_id, setup_logging
 
-settings = load_settings()
+settings = get_settings()
 setup_logging(settings)
 logger = logging.getLogger('quake_pipeline.example')
 logger.debug('filtered message')
 logger.info('startup')
+set_run_id(UUID(int=1))
+logger.info('password %s', settings.postgres_password)
 try:
-    raise ValueError(settings.postgres_password.get_secret_value())
+    raise ValueError('invalid input')
 except ValueError:
-    logger.exception(
-        'failed\\nsecond line %s',
-        settings.postgres_password.get_secret_value(),
-        extra={'run_id': UUID(int=1)},
-    )
+    logger.exception('failed\\nsecond line')
+logger.info('override', extra={'run_id': UUID(int=2)})
+set_run_id(None)
+logger.info('complete')
 """
     result = subprocess.run(
         [sys.executable, "-c", script], capture_output=True, text=True, check=True
     )
 
     assert configured_environment not in result.stderr
-    startup, failure = result.stderr.splitlines()
+    startup, credential, failure, override, complete = result.stderr.splitlines()
     assert re.fullmatch(
-        r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ INFO quake_pipeline.example startup", startup
+        r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ INFO quake_pipeline.example startup run_id=-", startup
     )
-    assert r"ERROR quake_pipeline.example failed\nsecond line [REDACTED]" in failure
+    assert "password ********** run_id=00000000-0000-0000-0000-000000000001" in credential
+    assert r"ERROR quake_pipeline.example failed\nsecond line" in failure
     assert "run_id=00000000-0000-0000-0000-000000000001" in failure
-    assert "ValueError: [REDACTED]" in failure
+    assert "ValueError: invalid input" in failure
+    assert override.endswith("override run_id=00000000-0000-0000-0000-000000000002")
+    assert complete.endswith("complete run_id=-")
+
+
+def test_short_password_does_not_replace_normal_log_text(configured_environment, monkeypatch):
+    monkeypatch.setenv("POSTGRES_PASSWORD", "quake")
+    script = """\
+import logging
+from quake_pipeline.config import get_settings, setup_logging
+
+setup_logging(get_settings())
+logging.getLogger('quake_pipeline.db.migrate').info('migrating quakes')
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=True
+    )
+
+    assert result.stderr.strip().endswith(
+        "INFO quake_pipeline.db.migrate migrating quakes run_id=-"
+    )

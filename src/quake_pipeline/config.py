@@ -1,14 +1,26 @@
-"""Environment configuration and logging for the pipeline."""
+"""Environment configuration and logging for the pipeline.
+
+Use get_settings() for the shared process settings. Tests that change environment
+variables can call get_settings.cache_clear() to read them again.
+"""
 
 import logging
 import os
 import time
+from contextvars import ContextVar
 from datetime import date
+from functools import lru_cache
+from pathlib import Path
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
 
+from quake_pipeline.errors import PipelineError
 
-class SettingsError(ValueError):
+_run_id: ContextVar[UUID | str | None] = ContextVar("run_id", default=None)
+
+
+class SettingsError(PipelineError):
     """The pipeline cannot start with the supplied environment."""
 
 
@@ -50,7 +62,7 @@ class Settings(BaseModel):
 def load_settings() -> Settings:
     """Read and validate the process environment at startup."""
     variables = (field.upper() for field in Settings.model_fields)
-    values = {name: value for name in variables if (value := os.getenv(name)) is not None}
+    values = {name: value for name in variables if (value := os.getenv(name))}
     try:
         return Settings.model_validate(values)
     except ValidationError as error:
@@ -62,37 +74,45 @@ def load_settings() -> Settings:
     raise SettingsError("Invalid environment configuration. " + ". ".join(problems))
 
 
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return the settings initialized at startup."""
+    return load_settings()
+
+
+def get_migrations_directory() -> Path:
+    """Read the migration path independently of database credentials."""
+    return Path(os.getenv("MIGRATIONS_DIR") or "migrations")
+
+
+def set_run_id(run_id: UUID | str | None) -> None:
+    """Set the log context for the current run. Pass None to clear it."""
+    _run_id.set(run_id)
+
+
 class _PipelineFormatter(logging.Formatter):
     converter = time.gmtime
 
-    def __init__(self, password: SecretStr) -> None:
+    def __init__(self) -> None:
         super().__init__("%(asctime)s %(levelname)s %(name)s %(message)s", "%Y-%m-%dT%H:%M:%SZ")
-        raw = password.get_secret_value()
-        self._passwords = {raw, repr(raw)[1:-1]}
 
     def formatMessage(self, record: logging.LogRecord) -> str:
-        message = super().formatMessage(record)
-        run_id = getattr(record, "run_id", None)
-        if run_id is not None:
-            message += f" run_id={run_id}"
-        return message
+        run_id = getattr(record, "run_id", None) or _run_id.get() or "-"
+        return f"{super().formatMessage(record)} run_id={run_id}"
 
     def format(self, record: logging.LogRecord) -> str:
-        event = super().format(record)
-        for password in self._passwords:
-            event = event.replace(password, "[REDACTED]")
-        return event.replace("\r", r"\r").replace("\n", r"\n")
+        return super().format(record).replace("\r", r"\r").replace("\n", r"\n")
 
 
 def setup_logging(settings: Settings) -> None:
-    """Write UTC, single-line events to stderr. Pass run_id through logging extra."""
+    """Write single-line UTC events with the active run ID to stderr."""
     handler = logging.StreamHandler()
-    handler.setFormatter(_PipelineFormatter(settings.postgres_password))
+    handler.setFormatter(_PipelineFormatter())
     logging.basicConfig(level=settings.log_level, handlers=[handler], force=True)
 
 
 if __name__ == "__main__":
     try:
-        setup_logging(load_settings())
+        setup_logging(get_settings())
     except SettingsError as error:
         raise SystemExit(str(error)) from None
