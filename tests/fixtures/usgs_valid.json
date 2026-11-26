@@ -1,0 +1,77 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "mock202501a",
+      "properties": {
+        "mag": 2.4,
+        "place": "Near Kodiak, Alaska",
+        "time": 1735732800000,
+        "updated": 1735736400000,
+        "status": "automatic",
+        "net": "mock",
+        "type": "earthquake",
+        "magType": "ml",
+        "sig": 60,
+        "tsunami": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -154.8,
+          58.2,
+          8.1
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "mock202501b",
+      "properties": {
+        "mag": 3.1,
+        "place": "Near Ridgecrest, California",
+        "time": 1735905600000,
+        "updated": 1735909200000,
+        "status": "automatic",
+        "net": "mock",
+        "type": "earthquake",
+        "magType": "ml",
+        "sig": 60,
+        "tsunami": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -117.1,
+          35.8,
+          10.2
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "mock202501c",
+      "properties": {
+        "mag": 4.5,
+        "place": "Offshore, Japan",
+        "time": 1736078400000,
+        "updated": 1736082000000,
+        "status": "automatic",
+        "net": "mock",
+        "type": "earthquake",
+        "magType": "ml",
+        "sig": 60,
+        "tsunami": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          142.5,
+          38.1,
+          42.5
+        ]
+      }
+    }
+  ]
+}
