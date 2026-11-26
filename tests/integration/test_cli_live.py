@@ -8,7 +8,8 @@ from quake_pipeline.runs import run_lock
 pytestmark = pytest.mark.integration
 
 
-def test_concurrent_cli_run_exits_without_creating_a_run_row(db_conn):
+def test_concurrent_cli_run_exits_without_creating_a_run_row(db_conn, monkeypatch):
+    monkeypatch.setenv("LOG_LEVEL", "INFO")
     with run_lock(db_conn):
         result = subprocess.run(
             [sys.executable, "-m", "quake_pipeline", "run", "--mode", "incremental"],
@@ -19,6 +20,9 @@ def test_concurrent_cli_run_exits_without_creating_a_run_row(db_conn):
         )
         count = db_conn.execute("SELECT count(*) FROM ops.pipeline_runs").fetchone()[0]
 
-    assert result.returncode == 1
-    assert "Another pipeline run is active" in result.stderr
+    assert result.returncode == 0
+    assert (
+        "WARNING quake_pipeline.cli Skipping pipeline run. Another pipeline run is active"
+        in result.stderr
+    )
     assert count == 0
