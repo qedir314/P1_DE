@@ -16,39 +16,52 @@ timeout_seconds=8
 export POSTGRES_DB=quakes_demo POSTGRES_USER=quakes_demo
 POSTGRES_PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
 export POSTGRES_PASSWORD
-: > "$work_dir/demo.env"
+
+# Copy the Compose file so even commands that reload the project find a disposable .env.
+cp compose.yaml "$work_dir/compose.yaml"
+: > "$work_dir/.env"
+DEMO_REPO_DIR=$PWD
+if [[ $OSTYPE == msys* ]]; then
+    DEMO_REPO_DIR=$(pwd -W)
+fi
+export DEMO_REPO_DIR DEMO_IMAGE="$image"
 
 # Use the regular services without publishing ports or loading local credentials.
-cat > "$work_dir/override.yaml" <<EOF
+cat > "$work_dir/override.yaml" <<'EOF'
 services:
   postgres:
     ports: !reset []
   mock-api:
     ports: !reset []
+    volumes:
+      - type: bind
+        source: "${DEMO_REPO_DIR}/mock_api"
+        target: /app/mock_api
+        read_only: true
+      - type: bind
+        source: "${DEMO_REPO_DIR}/tests/fixtures"
+        target: /app/tests/fixtures
+        read_only: true
   migrate: &demo-image
-    env_file: !reset []
-    image: "$image"
+    build:
+      context: "${DEMO_REPO_DIR}"
+    image: "${DEMO_IMAGE}"
     pull_policy: never
   pipeline:
     <<: *demo-image
-  scheduler:
-    env_file: !reset []
 EOF
 
-compose=(docker compose --project-name "$project" --project-directory "$PWD"
-    --profile demo --profile manual --env-file "$work_dir/demo.env")
-
 stack() {
-    "${compose[@]}" -f "$work_dir/compose.yaml" "$@"
+    docker compose --project-name "$project" --project-directory "$work_dir" \
+        --profile demo --profile manual --env-file "$work_dir/.env" \
+        -f "$work_dir/compose.yaml" -f "$work_dir/override.yaml" "$@"
 }
 
 cleanup() {
     local status=$?
-    if [[ -s "$work_dir/compose.yaml" ]]; then
-        stack down --volumes --remove-orphans || status=1
-    fi
+    stack down --volumes --remove-orphans || status=1
     docker image rm "$image" >/dev/null 2>&1 || true
-    rm -f -- "$work_dir/demo.env" "$work_dir/override.yaml" "$work_dir/compose.yaml" \
+    rm -f -- "$work_dir/.env" "$work_dir/override.yaml" "$work_dir/compose.yaml" \
         "$recovery_log" "$timeout_log"
     rmdir -- "$work_dir"
     exit "$status"
@@ -71,8 +84,6 @@ run_pipeline() {
 }
 
 printf '\nPreparing the demo database and applying migrations.\n'
-# Reuse the rendered model when Compose reloads the project for wait, start and down.
-"${compose[@]}" -f compose.yaml -f "$work_dir/override.yaml" config > "$work_dir/compose.yaml"
 stack build pipeline
 stack up -d --no-build postgres migrate mock-api
 stack wait migrate
