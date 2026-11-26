@@ -40,7 +40,8 @@ def bulk_upsert(
         raise RuntimeError("bulk_upsert must be called inside `with conn.transaction():`")
 
     target = sql.Identifier(schema, name)
-    stage = sql.Identifier(_STAGE_TABLE)
+    # Always pg_temp: a bare name could resolve to a permanent table earlier in search_path.
+    stage = sql.Identifier("pg_temp", _STAGE_TABLE)
     column_list = sql.SQL(", ").join(map(sql.Identifier, columns))
     stage_columns = sql.SQL(", ").join(map(sql.Identifier, [*columns, "_row_no"]))
     key_list = sql.SQL(", ").join(map(sql.Identifier, conflict_columns))

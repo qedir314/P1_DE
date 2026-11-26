@@ -185,6 +185,25 @@ def test_unsafe_identifier_is_not_executed(tables):
     assert tables.execute("SELECT to_regclass('pg_temp.bulk_target')").fetchone()[0] is not None
 
 
+def test_permanent_table_with_the_staging_name_is_not_used(tables):
+    # A permanent table with the staging name, found before pg_temp in the search path.
+    tables.execute(
+        "CREATE TABLE public._bulk_upsert_stage AS "
+        "SELECT key, payload, note, happened_at, amount, 0::bigint AS _row_no FROM bulk_target"
+    )
+    try:
+        tables.execute("INSERT INTO public._bulk_upsert_stage (key) VALUES ('old')")
+        tables.execute("SET search_path = public, pg_temp")
+
+        assert load(tables, [row("new")]) == 1
+
+        assert [r[1] for r in content(tables)] == ["new"]
+        kept = tables.execute("SELECT key FROM public._bulk_upsert_stage").fetchall()
+        assert kept == [("old",)]
+    finally:
+        tables.execute("DROP TABLE IF EXISTS public._bulk_upsert_stage")
+
+
 def test_bronze_same_page_twice_adds_nothing(db_conn):
     if db_conn.execute("SELECT to_regclass('bronze.earthquakes_raw')").fetchone()[0] is None:
         pytest.skip("bronze.earthquakes_raw does not exist (migration 003 not applied)")
