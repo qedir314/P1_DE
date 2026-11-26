@@ -3,12 +3,14 @@ x-database-env: &database-env
   POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
   POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
 
+x-pipeline-build: &pipeline-build
+  context: .
+  args:
+    GIT_SHA: ${GIT_SHA:-}
+
 x-pipeline-image: &pipeline-image
   image: quake-pipeline:local
-  build:
-    context: .
-    args:
-      GIT_SHA: ${GIT_SHA:-}
+  build: *pipeline-build
   pull_policy: build
   env_file: .env
   environment:
@@ -67,11 +69,13 @@ services:
 
   scheduler:
     <<: *pipeline-image
+    image: quake-scheduler:local
+    build:
+      <<: *pipeline-build
+      target: scheduler
     profiles: [scheduled]
-    entrypoint: [python, -m, quake_pipeline]
-    # M3-08 supplies the cron command and restart policy.
-    command: [--help]
     depends_on: *pipeline-dependencies
+    restart: unless-stopped
 
   mock-api:
     image: python:3.12-slim-bookworm
