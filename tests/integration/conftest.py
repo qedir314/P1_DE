@@ -6,26 +6,24 @@ from psycopg import sql
 from quake_pipeline.db.migrate import _connect_from_env, run_migrations
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
-MAX_ROWS_SAFE_TO_WIPE = 50_000
 KEPT_TABLES = {("ops", "schema_migrations"), ("gold", "dim_date")}
 
 
 @pytest.fixture(scope="session")
 def _migrated_database():
-    """Migrate the test database once, and refuse to use one that holds the full backfill."""
+    """Migrate the test database once, and refuse any database not named as a test database."""
     conn = _connect_from_env()
     try:
+        # Checked before any change, because every test empties the pipeline tables.
+        name = conn.info.dbname
+        if not name.endswith("_test"):
+            pytest.exit(
+                f"POSTGRES_DB is {name!r}. The integration tests empty the pipeline tables, so "
+                "they only run against a database whose name ends in _test, for example "
+                "POSTGRES_DB=quakes_test.",
+                returncode=1,
+            )
         run_migrations(conn, MIGRATIONS_DIR)
-        bronze = conn.execute("SELECT to_regclass('bronze.earthquakes_raw')").fetchone()[0]
-        if bronze is not None:
-            rows = conn.execute("SELECT count(*) FROM bronze.earthquakes_raw").fetchone()[0]
-            if rows > MAX_ROWS_SAFE_TO_WIPE:
-                pytest.exit(
-                    f"bronze.earthquakes_raw holds {rows} rows. This looks like the full backfill "
-                    "database, and the tests refuse to empty it. Set POSTGRES_DB to a test "
-                    "database.",
-                    returncode=1,
-                )
     finally:
         conn.close()
 
