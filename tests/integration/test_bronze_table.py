@@ -149,3 +149,30 @@ def test_explicit_bronze_id_is_rejected(db_conn):
             )
 
     assert count_rows(db_conn) == 0
+
+
+def test_insert_same_payload_twice_adds_one_row(db_conn):
+    run_id = uuid4()
+
+    first = _insert_row(db_conn, payload_hash="hash-twice", run_id=run_id)
+    second = _insert_row(db_conn, payload_hash="hash-twice", run_id=run_id)
+
+    assert first.rowcount == 1
+    assert second.rowcount == 0
+    assert count_rows(db_conn) == 1
+
+
+def test_revised_event_is_stored_as_second_row(db_conn):
+    original = {"type": "Feature", "id": "ak0256zdpn9v", "properties": {"status": "automatic"}}
+    revised = {"type": "Feature", "id": "ak0256zdpn9v", "properties": {"status": "reviewed"}}
+
+    _insert_row(db_conn, payload=original, payload_hash="hash-original")
+    _insert_row(db_conn, payload=revised, payload_hash="hash-revised")
+
+    rows = db_conn.execute(
+        "SELECT bronze_id, payload_hash FROM bronze.earthquakes_raw "
+        "WHERE event_id = %s ORDER BY bronze_id",
+        ("ak0256zdpn9v",),
+    ).fetchall()
+    assert [row[1] for row in rows] == ["hash-original", "hash-revised"]
+    assert rows[1][0] > rows[0][0]
