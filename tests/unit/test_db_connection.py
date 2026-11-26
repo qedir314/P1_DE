@@ -1,0 +1,155 @@
+import logging
+
+import psycopg
+import pytest
+
+from quake_pipeline.db import connection
+from quake_pipeline.errors import PipelineError
+
+ARGS = {
+    "host": "db.example",
+    "port": 5432,
+    "dbname": "quakes",
+    "user": "quake",
+    "password": "pw",
+}
+
+
+class FakeDriver:
+    """Fake clock, sleep and connect: time moves only when the code sleeps."""
+
+    def __init__(self):
+        self.now = 1000.0
+        self.waits = []
+        self.connect_calls = []
+        self.outcomes = []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.waits.append(seconds)
+        self.now += seconds
+
+    def connect(self, **kwargs):
+        # Outcomes are used in order, and the last one repeats.
+        self.connect_calls.append(kwargs)
+        outcome = self.outcomes.pop(0) if len(self.outcomes) > 1 else self.outcomes[0]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+@pytest.fixture
+def driver(monkeypatch):
+    fake = FakeDriver()
+    monkeypatch.setattr(connection, "time", fake)
+    monkeypatch.setattr(connection.psycopg, "connect", fake.connect)
+    return fake
+
+
+def failure(text="connection refused"):
+    return psycopg.OperationalError(text)
+
+
+def test_returns_connection_after_two_failures(driver):
+    conn = object()
+    driver.outcomes = [failure(), failure(), conn]
+
+    assert connection.connect_with_retry(**ARGS, timeout_seconds=60) is conn
+    assert len(driver.connect_calls) == 3
+    assert len(driver.waits) == 2
+
+
+def test_waits_double_and_are_capped(driver):
+    driver.outcomes = [failure()] * 6 + [object()]
+
+    connection.connect_with_retry(**ARGS, timeout_seconds=60)
+
+    assert driver.waits == [0.5, 1, 2, 4, 5, 5]
+
+
+def test_last_wait_is_cut_to_time_left(driver):
+    driver.outcomes = [failure()]
+
+    with pytest.raises(PipelineError):
+        connection.connect_with_retry(**ARGS, timeout_seconds=3)
+
+    assert driver.waits == [0.5, 1, 1.5]
+    assert len(driver.connect_calls) == 4
+
+
+def test_raises_pipeline_error_after_timeout(driver):
+    driver.outcomes = [failure()]
+
+    with pytest.raises(PipelineError) as error:
+        connection.connect_with_retry(**ARGS, timeout_seconds=10)
+
+    message = str(error.value)
+    assert "db.example" in message
+    assert "quakes" in message
+    assert "DB_CONNECT_TIMEOUT_SECONDS" in message
+    assert isinstance(error.value.__cause__, psycopg.OperationalError)
+    assert sum(driver.waits) <= 10
+
+
+def test_zero_timeout_makes_one_attempt(driver):
+    driver.outcomes = [failure()]
+
+    with pytest.raises(PipelineError):
+        connection.connect_with_retry(**ARGS, timeout_seconds=0)
+
+    assert len(driver.connect_calls) == 1
+    assert driver.waits == []
+
+
+def test_other_exceptions_are_not_retried(driver):
+    driver.outcomes = [ValueError("bad input")]
+
+    with pytest.raises(ValueError):
+        connection.connect_with_retry(**ARGS, timeout_seconds=60)
+
+    assert len(driver.connect_calls) == 1
+
+
+def test_connect_arguments(driver):
+    driver.outcomes = [object()]
+
+    connection.connect_with_retry(**ARGS, timeout_seconds=60)
+
+    kwargs = driver.connect_calls[0]
+    assert kwargs["host"] == "db.example"
+    assert kwargs["port"] == 5432
+    assert kwargs["dbname"] == "quakes"
+    assert kwargs["user"] == "quake"
+    assert kwargs["password"] == "pw"
+    assert kwargs["autocommit"] is True
+    assert kwargs["connect_timeout"] == 5
+    assert "timezone=UTC" in kwargs["options"]
+
+
+def test_logs_each_attempt_at_info(driver, caplog):
+    caplog.set_level(logging.INFO, logger="quake_pipeline.db.connection")
+    driver.outcomes = [failure(), failure(), object()]
+
+    connection.connect_with_retry(**ARGS, timeout_seconds=60)
+
+    messages = [record.getMessage() for record in caplog.records]
+    attempts = [message for message in messages if message.startswith("Connecting")]
+    assert [message[-11:] for message in attempts] == ["(attempt 1)", "(attempt 2)", "(attempt 3)"]
+    assert sum(message.startswith("Connected") for message in messages) == 1
+    assert all(record.levelno == logging.INFO for record in caplog.records)
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+def test_password_never_in_logs_or_error(driver, caplog):
+    caplog.set_level(logging.DEBUG)
+    password = "s3cret-do-not-log"
+    driver.outcomes = [failure(f"password {password} rejected\nsecond line")]
+
+    with pytest.raises(PipelineError) as error:
+        connection.connect_with_retry(**{**ARGS, "password": password}, timeout_seconds=1)
+
+    assert password not in caplog.text
+    assert password not in str(error.value)
+    assert "password *** rejected second line" in str(error.value)
