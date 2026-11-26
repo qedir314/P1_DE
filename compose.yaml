@@ -29,15 +29,19 @@ services:
     command:
       - postgres
       - -c
-      - shared_buffers=128MB
+      - shared_buffers=512MB
       - -c
-      - work_mem=4MB
+      - effective_cache_size=1536MB
       - -c
-      - maintenance_work_mem=64MB
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=256MB
       - -c
       - max_connections=40
-    mem_limit: 1g
+    mem_limit: 2g
     shm_size: 256m
+    ports:
+      - '127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432'
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -48,7 +52,7 @@ services:
 
   migrate:
     <<: *pipeline-image
-    command: [python, -m, quake_pipeline.db.migrate]
+    command: [python, -m, quake_pipeline, migrate]
     depends_on:
       postgres:
         condition: service_healthy
