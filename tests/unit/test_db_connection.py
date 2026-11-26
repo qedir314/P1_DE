@@ -29,13 +29,15 @@ class FakeDriver:
         self.hang = False
         # How many addresses the host resolves to; libpq waits connect_timeout for each one.
         self.addresses = 1
+        # Real sleeps wake up a little late; this adds that delay to every sleep.
+        self.late_by = 0.0
 
     def monotonic(self):
         return self.now
 
     def sleep(self, seconds):
         self.waits.append(seconds)
-        self.now += seconds
+        self.now += seconds + self.late_by
 
     def connect(self, **kwargs):
         # Outcomes are used in order, and the last one repeats.
@@ -79,14 +81,26 @@ def test_waits_double_and_are_capped(driver):
     assert driver.waits == [0.5, 1, 2, 4, 5, 5]
 
 
-def test_last_wait_is_cut_to_time_left(driver):
+def test_last_wait_ends_at_the_deadline_without_a_new_attempt(driver):
     driver.outcomes = [failure()]
 
     with pytest.raises(PipelineError):
         connection.connect_with_retry(**ARGS, timeout_seconds=3)
 
     assert driver.waits == [0.5, 1, 1.5]
-    assert len(driver.connect_calls) == 4
+    assert len(driver.connect_calls) == 3
+    assert driver.now - 1000.0 == 3
+
+
+def test_no_attempt_starts_after_a_late_wake_up(driver):
+    driver.late_by = 0.01
+    driver.outcomes = [failure(), failure(), object()]
+
+    # Attempts at 0.00 and 0.51 s; the last wait wakes at 1.01 s, after the 1-second deadline.
+    with pytest.raises(PipelineError):
+        connection.connect_with_retry(**ARGS, timeout_seconds=1)
+
+    assert len(driver.connect_calls) == 2
 
 
 @pytest.mark.parametrize(
@@ -97,7 +111,7 @@ def test_last_wait_is_cut_to_time_left(driver):
         (60, 1, [5] * 7 + [3], 60.5),
         # Two addresses, such as localhost: they share the time left.
         (5, 2, [3], 6),
-        (60, 2, [5] * 5 + [2], 64),
+        (60, 2, [5] * 5, 60),
     ],
 )
 def test_attempts_use_only_the_time_left(driver, timeout, addresses, attempt_timeouts, elapsed):

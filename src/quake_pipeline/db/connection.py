@@ -37,12 +37,13 @@ def connect_with_retry(
 ) -> psycopg.Connection:
     """Connect, retrying with growing waits until the database answers or the timeout passes.
 
-    The waits are 0.5, 1, 2, 4, 5, 5, ... seconds, and the last one is cut to the time left.
-    Inside one attempt libpq tries every address the host resolves to (two for localhost,
-    IPv6 and IPv4), each with its own connect_timeout. So each address gets an equal share of
-    the time left, 5 seconds at most and 2 at least (the libpq minimum). The function ends at
-    most about 2 seconds per address after the deadline. Raises PipelineError when the time is
-    up.
+    The waits are 0.5, 1, 2, 4, 5, 5, ... seconds. No attempt starts once the time is up: when
+    the time left is shorter than the next wait, the function waits until the deadline and then
+    raises PipelineError. Inside one attempt libpq tries every address the host resolves to
+    (two for localhost, IPv6 and IPv4), each with its own connect_timeout. So each address gets
+    an equal share of the time left, 5 seconds at most and 2 at least (the libpq minimum). An
+    attempt that started before the deadline can end at most about 2 seconds per address after
+    it.
     """
     started = time.monotonic()
     deadline = started + timeout_seconds
@@ -76,7 +77,14 @@ def connect_with_retry(
         except psycopg.OperationalError as exc:
             error_text = _safe_error_text(exc, password)
             remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            if remaining > 0:
+                wait = min(delay, remaining)
+                # A message only: no stack trace while the database is still starting.
+                logger.info("Database not ready: %s. Waiting %.1f s", error_text, wait)
+                time.sleep(wait)
+                delay = min(delay * 2, _MAX_DELAY_SECONDS)
+            # Checked again after the wait, which can end late: no new attempt once time is up.
+            if time.monotonic() >= deadline:
                 # Chain a masked copy, not the driver error itself: a logged traceback prints
                 # the cause, and the original text could contain the password.
                 raise PipelineError(
@@ -84,11 +92,6 @@ def connect_with_retry(
                     f"user {user} after {attempt} attempts in {timeout_seconds} seconds "
                     f"(DB_CONNECT_TIMEOUT_SECONDS). Last error: {error_text}"
                 ) from psycopg.OperationalError(error_text)
-            wait = min(delay, remaining)
-            # A message only: no stack trace while the database is still starting.
-            logger.info("Database not ready: %s. Retrying in %.1f s", error_text, wait)
-            time.sleep(wait)
-            delay = min(delay * 2, _MAX_DELAY_SECONDS)
         else:
             elapsed = time.monotonic() - started
             logger.info("Connected to PostgreSQL after %d attempts in %.1f s", attempt, elapsed)
