@@ -408,10 +408,11 @@ same rows.
 When an event is revised, the loader opens a new `dim_earthquake` version, closes the old one, and
 updates the fact row (measures and `earthquake_key`) in the same transaction.
 
-**SCD2 choice (M2).** `gold.dim_earthquake` is the SCD Type 2 dimension. It has the same grain as
-the fact and is as large as it, but its versions are real revisions from the API. A small SCD2
-dimension such as `dim_network` fed from a seed file was rejected, because its changes could only be
-simulated.
+**SCD2 choice (M2).** `gold.dim_earthquake` is the SCD Type 2 dimension. The fact has one row per
+earthquake event; the dimension has one row per version of an event, so a revised event has several
+dimension rows and the dimension can grow larger than the fact. Its versions are real revisions from
+the API. A small SCD2 dimension such as `dim_network` fed from a seed file was rejected, because its
+changes could only be simulated.
 
 ## 8. Quality rules
 
