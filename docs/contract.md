@@ -199,6 +199,8 @@ def bulk_upsert(
     update_columns: list[str] | None = None,   # None means ON CONFLICT DO NOTHING
 ) -> int: ...                        # rows inserted or updated
 #     COPY into a temporary table, then one INSERT ... ON CONFLICT. Does not commit.
+#     Must run inside `with conn.transaction():` (RuntimeError on an idle autocommit connection).
+#     Conflict-key values must not be NULL (ValueError).
 
 # M1  quake_pipeline/ingestion/ingest.py
 def ingest(conn, run_id: UUID, mode: str, window_start: datetime, window_end: datetime) -> dict[str, int]: ...
