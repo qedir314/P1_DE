@@ -205,12 +205,14 @@ class UsgsClient:
             raise ValueError(f"limit must be between 1 and {MAX_PAGE_SIZE}")
         if offset < 1:
             raise ValueError("offset starts at 1")
-        if start >= end:
+        start_time = format_time(start)
+        end_time = format_time(end)
+        if start_time >= end_time:
             raise ValueError("start must be before end")
         params: dict[str, Any] = {
             "format": "geojson",
-            "starttime": format_time(start),
-            "endtime": format_time(end),
+            "starttime": start_time,
+            "endtime": end_time,
             "orderby": "time-asc",
             "limit": limit,
             "offset": offset,
@@ -235,12 +237,14 @@ class UsgsClient:
         updated_after: datetime | None = None,
     ) -> int:
         """Return how many events match, from `{"count": n, "maxAllowed": n}`."""
-        if start >= end:
+        start_time = format_time(start)
+        end_time = format_time(end)
+        if start_time >= end_time:
             raise ValueError("start must be before end")
         params = {
             "format": "geojson",
-            "starttime": format_time(start),
-            "endtime": format_time(end),
+            "starttime": start_time,
+            "endtime": end_time,
         }
         if updated_after is not None:
             params["updatedafter"] = format_time(updated_after)

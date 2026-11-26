@@ -341,3 +341,15 @@ def test_iter_pages_starts_at_given_offset() -> None:
     list(client.iter_pages(START, END, page_size=2, start_offset=3))
 
     assert requests[0].url.params["offset"] == "3"
+
+
+def test_mixed_aware_and_naive_datetimes_raise_value_error() -> None:
+    client, requests, _ = make_client([])
+    naive = datetime(2025, 6, 2)
+
+    with pytest.raises(ValueError):
+        client.fetch_page(START, naive, limit=5)
+    with pytest.raises(ValueError):
+        client.count(naive, END)
+
+    assert requests == []
