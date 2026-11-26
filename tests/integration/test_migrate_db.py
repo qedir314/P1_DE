@@ -180,6 +180,15 @@ def test_requires_autocommit(empty_db, directory):
     assert not exists(empty_db, "ops.schema_migrations")
 
 
+def test_refuses_open_transaction(empty_db, directory):
+    with empty_db.transaction():
+        with pytest.raises(MigrationError, match="open transaction"):
+            run_migrations(empty_db, directory)
+
+    assert not exists(empty_db, "ops.schema_migrations")
+    assert lock_is_free(empty_db)
+
+
 def test_db_conn_is_migrated_utc_autocommit(db_conn):
     assert "001_schemas.sql" in recorded(db_conn)
     assert db_conn.execute("SHOW timezone").fetchone()[0] == "UTC"

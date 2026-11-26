@@ -33,6 +33,9 @@ def run_migrations(conn: psycopg.Connection, directory: str | Path | None = None
     if not conn.autocommit:
         # Otherwise psycopg opens an outer transaction and the files no longer commit one by one.
         raise MigrationError("The migration runner needs a connection with autocommit=True")
+    if conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
+        # Inside an outer transaction the files would only commit when the caller commits.
+        raise MigrationError("The migration runner cannot run inside an open transaction")
 
     if directory is None:
         directory = os.environ.get("MIGRATIONS_DIR") or "./migrations"
