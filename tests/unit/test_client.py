@@ -273,3 +273,36 @@ def test_connection_error_gives_up_with_cause() -> None:
     assert raised.value.status_code is None
     assert raised.value.__cause__ is second
     assert len(requests) == 2
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_min_interval_between_requests() -> None:
+    clock = FakeClock()
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        clock.now += seconds
+
+    client, requests, _ = make_client(
+        [
+            httpx.Response(200, json={"features": []}),
+            httpx.Response(200, json={"features": []}),
+        ],
+        min_request_interval=0.5,
+        sleep=sleep,
+        clock=clock,
+    )
+
+    client.fetch_page(START, END, limit=5)
+    client.fetch_page(START, END, limit=5)
+
+    assert len(requests) == 2
+    assert sleeps == [0.5]

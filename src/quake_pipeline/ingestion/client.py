@@ -108,6 +108,7 @@ class UsgsClient:
         self.min_request_interval = min_request_interval
         self._sleep = sleep
         self._clock = clock
+        self._last_request_at: float | None = None
         self._client = httpx.Client(timeout=timeout, transport=transport)
 
     @classmethod
@@ -129,6 +130,14 @@ class UsgsClient:
     def __exit__(self, *exc_info: object) -> None:
         self.close()
 
+    def _throttle(self) -> None:
+        """Wait until the minimum interval since the last request has passed."""
+        if self._last_request_at is not None:
+            elapsed = self._clock() - self._last_request_at
+            if elapsed < self.min_request_interval:
+                self._sleep(self.min_request_interval - elapsed)
+        self._last_request_at = self._clock()
+
     def _get(self, endpoint: str, params: dict[str, Any]) -> httpx.Response:
         """Send one request, retrying short-lived failures with backoff."""
         url = self.base_url + endpoint
@@ -137,6 +146,7 @@ class UsgsClient:
         last_status: int | None = None
         last_error: Exception | None = None
         for attempt in range(1, attempts + 1):
+            self._throttle()
             logger.debug("GET %s offset=%s attempt=%s", endpoint, params.get("offset"), attempt)
             response: httpx.Response | None = None
             try:
