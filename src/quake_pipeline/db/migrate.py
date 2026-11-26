@@ -135,7 +135,7 @@ def _apply(conn: psycopg.Connection, migration: Migration) -> None:
 
 
 # Replaced by get_connection() in M2-02.
-def _connect_from_env() -> psycopg.Connection:
+def _connect_from_env(*, connect_timeout: int | None = None) -> psycopg.Connection:
     settings = get_settings()
     conn = psycopg.connect(
         host=settings.postgres_host,
@@ -144,6 +144,7 @@ def _connect_from_env() -> psycopg.Connection:
         user=settings.postgres_user,
         password=settings.postgres_password.get_secret_value(),
         autocommit=True,
+        connect_timeout=connect_timeout,
     )
     conn.execute("SET TIME ZONE 'UTC'")
     return conn

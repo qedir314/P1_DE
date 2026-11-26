@@ -22,6 +22,10 @@ _METRIC_COLUMNS = (
 )
 
 
+class RunAlreadyActiveError(PipelineError):
+    """Another database session holds the pipeline run lock."""
+
+
 def _require_idle_connection(conn: Connection) -> None:
     if conn.info.transaction_status != TransactionStatus.IDLE:
         raise PipelineError("Run tracking requires a connection with no open transaction")
@@ -38,7 +42,7 @@ def run_lock(conn: Connection) -> Iterator[None]:
                 0
             ]
             if not acquired:
-                raise PipelineError("Another pipeline run is active")
+                raise RunAlreadyActiveError("Another pipeline run is active")
             conn.execute(
                 """
                 UPDATE ops.pipeline_runs

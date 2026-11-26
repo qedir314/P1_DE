@@ -1,1 +1,4 @@
-"""Placeholder for the quake_pipeline command-line interface."""
+from quake_pipeline.cli import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())
