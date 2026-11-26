@@ -404,10 +404,10 @@ same rows.
 When an event is revised, the loader opens a new `dim_earthquake` version, closes the old one, and
 updates the fact row (measures and `earthquake_key`) in the same transaction.
 
-**Open design point for M2.** `dim_earthquake` has the same grain as the fact, so it is as large as
-the fact. The upside is that its changes are real and come from the API. The alternative is a small
-SCD2 dimension such as `dim_network` fed from a seed file, where changes can only be simulated. This
-draft picks `dim_earthquake`; M2 decides and must be able to defend the choice.
+**SCD2 choice (M2).** `gold.dim_earthquake` is the SCD Type 2 dimension. It has the same grain as
+the fact and is as large as it, but its versions are real revisions from the API. A small SCD2
+dimension such as `dim_network` fed from a seed file was rejected, because its changes could only be
+simulated.
 
 ## 8. Quality rules
 
