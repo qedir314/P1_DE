@@ -353,3 +353,16 @@ def test_mixed_aware_and_naive_datetimes_raise_value_error() -> None:
         client.count(naive, END)
 
     assert requests == []
+
+
+def test_proxy_error_is_wrapped_once() -> None:
+    blocked = httpx.ProxyError("blocked")
+    client, requests, sleeps = make_client([blocked], max_retries=3)
+
+    with pytest.raises(UsgsApiError) as raised:
+        client.fetch_page(START, END, limit=5)
+
+    assert raised.value.status_code is None
+    assert raised.value.__cause__ is blocked
+    assert len(requests) == 1
+    assert sleeps == []
