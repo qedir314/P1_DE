@@ -26,3 +26,11 @@ and `python -m pytest`.
 
 For pipeline configuration, copy `.env.example` to `.env` and fill in the PostgreSQL
 credentials. See the [shared contract](docs/contract.md) for the environment variables.
+
+Run `python -m quake_pipeline.config` to validate the variables in the process
+environment. If you keep values in `.env`, load them into the environment before
+running this command.
+
+At startup, call `load_settings()` and pass the returned settings to the modules
+that need them. Call `setup_logging(settings)` once at startup. To attach a run ID
+to an event, pass `extra={"run_id": run_id}` to the logger.
