@@ -2,16 +2,20 @@
 
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from threading import Thread
+from uuid import UUID, uuid4
 
 import pytest
 
+from mock_api.server import MockServer
+from quake_pipeline.config import get_settings
 from quake_pipeline.ingestion import ingest as ingest_module
 from quake_pipeline.ingestion.hashing import payload_hash
 from quake_pipeline.ingestion.ingest import (
     FIRST_RUN_LOOKBACK,
     OVERLAP,
     WATERMARK_NAME,
+    ingest,
     run_backfill,
     run_incremental,
 )
@@ -242,3 +246,27 @@ def test_incremental_crash_keeps_old_watermark(db_conn) -> None:
 
     assert _watermark(db_conn) == watermark.isoformat()
     assert _count(db_conn) == 10
+
+
+def test_ingest_backfill_uses_settings_and_client(db_conn, monkeypatch) -> None:
+    with MockServer("127.0.0.1", 0) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            monkeypatch.setenv("USGS_BASE_URL", f"http://127.0.0.1:{server.server_port}")
+            monkeypatch.setenv("USGS_MIN_REQUEST_INTERVAL_SECONDS", "0")
+            get_settings.cache_clear()
+            metrics = ingest(
+                db_conn,
+                uuid4(),
+                "backfill",
+                datetime(2025, 1, 1, tzinfo=UTC),
+                datetime(2025, 1, 6, tzinfo=UTC),
+            )
+        finally:
+            server.shutdown()
+            thread.join()
+            get_settings.cache_clear()
+
+    assert metrics == {"rows_fetched": 3, "rows_bronze": 3}
+    assert _count(db_conn) == 3

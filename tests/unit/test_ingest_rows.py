@@ -10,6 +10,7 @@ from quake_pipeline.ingestion.ingest import (
     OVERLAP,
     compute_updated_after,
     feature_to_row,
+    ingest,
 )
 
 RUN_ID = UUID("00000000-0000-0000-0000-000000000003")
@@ -107,3 +108,8 @@ def test_revised_feature_changes_the_hash() -> None:
     revised["properties"]["updated"] += 1000
 
     assert feature_to_row(feature, RUN_ID)[3] != feature_to_row(revised, RUN_ID)[3]
+
+
+def test_ingest_rejects_unknown_mode() -> None:
+    with pytest.raises(ValueError):
+        ingest(None, RUN_ID, "weekly", NOW, NOW)

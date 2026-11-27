@@ -10,6 +10,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from quake_pipeline.config import get_settings
 from quake_pipeline.db.bulk import bulk_upsert
 from quake_pipeline.ingestion.checkpoints import (
     ensure_checkpoints,
@@ -18,7 +19,7 @@ from quake_pipeline.ingestion.checkpoints import (
     save_progress,
 )
 from quake_pipeline.ingestion.chunks import split_into_chunks
-from quake_pipeline.ingestion.client import MAX_PAGE_SIZE
+from quake_pipeline.ingestion.client import MAX_PAGE_SIZE, UsgsClient
 from quake_pipeline.ingestion.hashing import payload_hash
 
 logger = logging.getLogger(__name__)
@@ -198,3 +199,35 @@ def run_incremental(
             break
         offset += len(features)
     return {"rows_fetched": rows_fetched, "rows_bronze": rows_bronze}
+
+
+def ingest(
+    conn: psycopg.Connection,
+    run_id: UUID,
+    mode: str,
+    window_start: datetime,
+    window_end: datetime,
+) -> dict[str, int]:
+    """Run the ingest step for one pipeline run, with the client always closed."""
+    if mode not in ("incremental", "backfill"):
+        raise ValueError(f"Unknown ingest mode {mode!r}")
+    settings = get_settings()
+    with UsgsClient.from_settings(settings) as client:
+        if mode == "backfill":
+            return run_backfill(
+                conn,
+                run_id,
+                window_start,
+                window_end,
+                client.fetch_page,
+                settings.usgs_page_size,
+                settings.usgs_chunk_days,
+            )
+        return run_incremental(
+            conn,
+            run_id,
+            window_start,
+            window_end,
+            client.fetch_page,
+            settings.usgs_page_size,
+        )
