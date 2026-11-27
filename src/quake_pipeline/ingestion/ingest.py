@@ -139,3 +139,62 @@ def run_backfill(
                 break
             offset += len(features)
     return {"rows_fetched": rows_fetched, "rows_bronze": rows_bronze}
+
+
+def _read_watermark(conn: psycopg.Connection) -> datetime | None:
+    row = conn.execute(
+        "SELECT value FROM ops.watermarks WHERE name = %s", (WATERMARK_NAME,)
+    ).fetchone()
+    if row is None:
+        return None
+    return datetime.fromisoformat(row[0])
+
+
+def _write_watermark(conn: psycopg.Connection, value: datetime) -> None:
+    conn.execute(
+        """
+        INSERT INTO ops.watermarks (name, value, updated_at)
+        VALUES (%s, %s, now())
+        ON CONFLICT (name) DO UPDATE
+        SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at
+        """,
+        (WATERMARK_NAME, value.isoformat()),
+    )
+
+
+def run_incremental(
+    conn: psycopg.Connection,
+    run_id: UUID,
+    window_start: datetime,
+    window_end: datetime,
+    fetch_page: Callable[..., dict[str, Any]],
+    page_size: int,
+) -> dict[str, int]:
+    """Fetch everything revised since the watermark and store it page by page."""
+    _check_page_size(page_size)
+    watermark = _read_watermark(conn)
+    updated_after = compute_updated_after(watermark, window_end)
+
+    rows_fetched = 0
+    rows_bronze = 0
+    offset = 1
+    while True:
+        page = fetch_page(window_start, window_end, page_size, offset, updated_after)
+        features = page["features"]
+        last_page = len(features) < page_size
+        with conn.transaction():
+            inserted = store_page(conn, features, run_id)
+            if last_page:
+                _write_watermark(conn, window_end)
+        rows_fetched += len(features)
+        rows_bronze += inserted
+        logger.info(
+            "Incremental page at offset %s: fetched %s, inserted %s",
+            offset,
+            len(features),
+            inserted,
+        )
+        if last_page:
+            break
+        offset += len(features)
+    return {"rows_fetched": rows_fetched, "rows_bronze": rows_bronze}

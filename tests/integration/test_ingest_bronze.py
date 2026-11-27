@@ -1,5 +1,6 @@
 """Integration tests for the backfill ingest step against a fake page source."""
 
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -7,7 +8,13 @@ import pytest
 
 from quake_pipeline.ingestion import ingest as ingest_module
 from quake_pipeline.ingestion.hashing import payload_hash
-from quake_pipeline.ingestion.ingest import run_backfill
+from quake_pipeline.ingestion.ingest import (
+    FIRST_RUN_LOOKBACK,
+    OVERLAP,
+    WATERMARK_NAME,
+    run_backfill,
+    run_incremental,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -76,6 +83,13 @@ def _checkpoint(db_conn) -> tuple:
     return db_conn.execute(
         "SELECT status, next_offset, rows_fetched FROM ops.ingestion_checkpoints"
     ).fetchone()
+
+
+def _watermark(db_conn) -> str | None:
+    row = db_conn.execute(
+        "SELECT value FROM ops.watermarks WHERE name = %s", (WATERMARK_NAME,)
+    ).fetchone()
+    return None if row is None else row[0]
 
 
 def test_backfill_loads_all_pages(db_conn) -> None:
@@ -174,3 +188,57 @@ def test_record_without_id_lands_in_bronze(db_conn) -> None:
     row = db_conn.execute("SELECT event_id, payload FROM bronze.earthquakes_raw").fetchone()
     assert row[0] is None
     assert row[1] == feature
+
+
+def test_revised_event_is_second_bronze_row(db_conn) -> None:
+    feature = make_features(1)[0]
+    run_backfill(db_conn, RUN_ID, START, END, FakeApi([feature]), page_size=10, chunk_days=7)
+
+    revised = deepcopy(feature)
+    revised["properties"]["updated"] += 60000
+    run_incremental(db_conn, RUN_ID, START, END, FakeApi([feature, revised]), page_size=10)
+
+    count = db_conn.execute(
+        "SELECT count(*) FROM bronze.earthquakes_raw WHERE event_id = %s", (feature["id"],)
+    ).fetchone()[0]
+    assert count == 2
+
+
+def test_incremental_first_run_sets_watermark(db_conn) -> None:
+    api = FakeApi(make_features(3))
+
+    metrics = run_incremental(db_conn, RUN_ID, START, END, api, page_size=10)
+
+    assert metrics == {"rows_fetched": 3, "rows_bronze": 3}
+    assert api.calls[0][0] == START
+    assert api.calls[0][4] == END - FIRST_RUN_LOOKBACK
+    assert _watermark(db_conn) == END.isoformat()
+
+
+def test_incremental_uses_watermark_minus_overlap(db_conn) -> None:
+    watermark = datetime(2024, 12, 31, tzinfo=UTC)
+    db_conn.execute(
+        "INSERT INTO ops.watermarks (name, value) VALUES (%s, %s)",
+        (WATERMARK_NAME, watermark.isoformat()),
+    )
+    api = FakeApi([])
+
+    run_incremental(db_conn, RUN_ID, START, END, api, page_size=10)
+
+    assert api.calls[0][4] == watermark - OVERLAP
+    assert _watermark(db_conn) == END.isoformat()
+
+
+def test_incremental_crash_keeps_old_watermark(db_conn) -> None:
+    watermark = datetime(2024, 12, 31, tzinfo=UTC)
+    db_conn.execute(
+        "INSERT INTO ops.watermarks (name, value) VALUES (%s, %s)",
+        (WATERMARK_NAME, watermark.isoformat()),
+    )
+    api = FakeApi(make_features(15), fail_on_call=2)
+
+    with pytest.raises(RuntimeError):
+        run_incremental(db_conn, RUN_ID, START, END, api, page_size=10)
+
+    assert _watermark(db_conn) == watermark.isoformat()
+    assert _count(db_conn) == 10
