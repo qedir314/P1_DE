@@ -128,6 +128,24 @@ def _insert_silver(conn: psycopg.Connection, **overrides: object) -> None:
     )
 
 
+def _stage_values(bronze_id: int, event_id: str) -> tuple:
+    return (
+        event_id,
+        datetime(2025, 6, 1, tzinfo=UTC),
+        datetime(2025, 6, 1, tzinfo=UTC),
+        58.0,
+        -154.0,
+        "Alaska",
+        "earthquake",
+        "reviewed",
+        "ak",
+        False,
+        f"hash-{bronze_id}",
+        bronze_id,
+        RUN_ID,
+    )
+
+
 @pytest.mark.parametrize(("table", "expected"), OPS_TABLES.items())
 def test_ops_tables_have_contract_columns(
     db_conn: psycopg.Connection, table: str, expected: list[tuple]
@@ -193,3 +211,22 @@ def test_quarantine_is_unique_per_bronze_id_and_rule(db_conn: psycopg.Connection
 
     with pytest.raises(psycopg.errors.UniqueViolation):
         db_conn.execute(statement, (1, "R001", "second", Jsonb({}), RUN_ID))
+
+
+def test_stage_is_keyed_by_bronze_id(db_conn: psycopg.Connection) -> None:
+    statement = """
+        INSERT INTO silver.earthquakes_stage (
+            event_id, event_time, source_updated_at, latitude, longitude,
+            region, event_type, status, network, tsunami, record_hash,
+            bronze_id, run_id
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+    """
+    db_conn.execute(statement, _stage_values(1, "event-1"))
+    db_conn.execute(statement, _stage_values(2, "event-1"))
+
+    count = db_conn.execute("SELECT count(*) FROM silver.earthquakes_stage").fetchone()[0]
+    assert count == 2
+
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        db_conn.execute(statement, _stage_values(2, "event-2"))
