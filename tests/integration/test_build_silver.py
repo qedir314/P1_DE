@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 import pytest
 from psycopg.types.json import Jsonb
 
+from quake_pipeline.config import get_settings
 from quake_pipeline.ingestion.hashing import payload_hash
 from quake_pipeline.silver import transform
 from quake_pipeline.silver.transform import build_silver, stage_bronze
@@ -14,6 +15,14 @@ pytestmark = pytest.mark.integration
 
 RUN_ID = UUID("00000000-0000-0000-0000-000000000005")
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _high_quality_threshold(monkeypatch):
+    monkeypatch.setenv("QUALITY_MAX_INVALID_RATIO", "1")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 def make_feature(event_id: str = "event-1", updated_ms: int = 1755381252040) -> dict:

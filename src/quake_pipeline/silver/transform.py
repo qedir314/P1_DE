@@ -12,8 +12,11 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from quake_pipeline.config import get_settings
 from quake_pipeline.db.bulk import bulk_upsert
+from quake_pipeline.errors import QualityGateError
 from quake_pipeline.ingestion.hashing import canonical_json
+from quake_pipeline.quality.gate import check_quality_gate
 from quake_pipeline.quality.rules import validate_feature
 
 logger = logging.getLogger(__name__)
@@ -271,8 +274,36 @@ def publish_stage(conn: psycopg.Connection, last_bronze_id: int) -> int:
     return rows
 
 
-def build_silver(conn: psycopg.Connection, run_id: UUID) -> dict[str, int]:
-    """Validate new bronze rows, publish them into silver and advance the watermark."""
+def reconcile_bronze(conn: psycopg.Connection) -> dict[str, int]:
+    """Count where every processed bronze row ended up; unaccounted must stay 0."""
+    watermark = read_watermark(conn)
+    row = conn.execute(
+        """
+        SELECT count(*) AS bronze_rows,
+               count(*) FILTER (WHERE s.bronze_id IS NOT NULL) AS silver_accepted,
+               count(*) FILTER (WHERE q.bronze_id IS NOT NULL) AS quarantined,
+               count(*) FILTER (WHERE s.bronze_id IS NULL AND q.bronze_id IS NULL
+                                  AND e.event_id IS NOT NULL) AS superseded,
+               count(*) FILTER (WHERE s.bronze_id IS NULL AND q.bronze_id IS NULL
+                                  AND e.event_id IS NULL) AS unaccounted
+        FROM bronze.earthquakes_raw b
+        LEFT JOIN silver.earthquakes s ON s.bronze_id = b.bronze_id
+        LEFT JOIN (SELECT DISTINCT bronze_id FROM silver.quarantine) q ON q.bronze_id = b.bronze_id
+        LEFT JOIN silver.earthquakes e ON e.event_id = b.event_id
+        WHERE b.bronze_id <= %s
+        """,
+        (watermark,),
+    ).fetchone()
+    keys = ("bronze_rows", "silver_accepted", "quarantined", "superseded", "unaccounted")
+    counts = dict(zip(keys, row, strict=True))
+    logger.debug("Reconciled bronze rows: %s", counts)
+    return counts
+
+
+def run_silver_build(
+    conn: psycopg.Connection, run_id: UUID, max_invalid_ratio: float
+) -> dict[str, int]:
+    """Validate, gate, then publish silver; a failed gate leaves silver untouched."""
     now = datetime.now(UTC)
     watermark = read_watermark(conn)
     logger.info("Silver build starting after bronze_id %s", watermark)
@@ -281,6 +312,21 @@ def build_silver(conn: psycopg.Connection, run_id: UUID) -> dict[str, int]:
     if staged.rows_validated == 0:
         logger.info("Silver build found no new bronze rows")
         return {"rows_validated": 0, "rows_quarantined": 0, "rows_silver": 0}
+
+    try:
+        ratio = check_quality_gate(
+            staged.rows_validated, staged.rows_quarantined, max_invalid_ratio
+        )
+    except QualityGateError as error:
+        logger.warning(
+            "Quality gate failed: %s of %s bronze rows invalid (ratio %.4f above threshold %.4f)",
+            staged.rows_quarantined,
+            staged.rows_validated,
+            error.invalid_ratio,
+            error.threshold,
+        )
+        raise
+    logger.info("Quality gate passed with invalid ratio %.4f", ratio)
 
     rows_silver = publish_stage(conn, staged.last_bronze_id)
     logger.info(
@@ -294,3 +340,9 @@ def build_silver(conn: psycopg.Connection, run_id: UUID) -> dict[str, int]:
         "rows_quarantined": staged.rows_quarantined,
         "rows_silver": rows_silver,
     }
+
+
+def build_silver(conn: psycopg.Connection, run_id: UUID) -> dict[str, int]:
+    """Run the silver build with the configured gate; raises QualityGateError."""
+    settings = get_settings()
+    return run_silver_build(conn, run_id, settings.quality_max_invalid_ratio)
