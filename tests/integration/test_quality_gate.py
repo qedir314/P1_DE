@@ -8,7 +8,12 @@ from psycopg.types.json import Jsonb
 from quake_pipeline.config import get_settings
 from quake_pipeline.errors import QualityGateError
 from quake_pipeline.ingestion.hashing import payload_hash
-from quake_pipeline.silver.transform import build_silver, read_watermark, run_silver_build
+from quake_pipeline.silver.transform import (
+    build_silver,
+    read_watermark,
+    reconcile_bronze,
+    run_silver_build,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -154,3 +159,54 @@ def test_build_silver_uses_env_threshold(db_conn, monkeypatch) -> None:
     finally:
         monkeypatch.undo()
         get_settings.cache_clear()
+
+
+def test_nothing_vanishes(db_conn) -> None:
+    for index in range(5):
+        insert_bronze(db_conn, make_feature(f"single-{index}"))
+    for index in range(2):
+        broken = make_feature(f"bad-{index}")
+        broken["geometry"]["coordinates"][1] = 95.0
+        insert_bronze(db_conn, broken)
+    for step in range(3):
+        insert_bronze(db_conn, make_feature("multi", updated_ms=1755381252040 + step * 1000))
+
+    run_silver_build(db_conn, RUN_ID, 1.0)
+
+    insert_bronze(db_conn, make_feature("single-0", updated_ms=1755381252040 + 100000))
+    run_silver_build(db_conn, RUN_ID, 1.0)
+
+    counts = reconcile_bronze(db_conn)
+
+    assert counts == {
+        "bronze_rows": 11,
+        "silver_accepted": 6,
+        "quarantined": 2,
+        "superseded": 3,
+        "unaccounted": 0,
+    }
+
+
+def test_reconcile_detects_a_lost_row(db_conn) -> None:
+    for index in range(3):
+        insert_bronze(db_conn, make_feature(f"single-{index}"))
+    run_silver_build(db_conn, RUN_ID, 0.05)
+    db_conn.execute("DELETE FROM silver.earthquakes WHERE event_id = 'single-0'")
+
+    counts = reconcile_bronze(db_conn)
+
+    assert counts["unaccounted"] == 1
+
+
+def test_reconcile_ignores_pending_rows_after_failed_gate(db_conn) -> None:
+    insert_batch(db_conn, 70, 30)
+    with pytest.raises(QualityGateError):
+        run_silver_build(db_conn, RUN_ID, 0.05)
+
+    assert reconcile_bronze(db_conn) == {
+        "bronze_rows": 0,
+        "silver_accepted": 0,
+        "quarantined": 0,
+        "superseded": 0,
+        "unaccounted": 0,
+    }

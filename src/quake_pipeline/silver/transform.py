@@ -274,6 +274,32 @@ def publish_stage(conn: psycopg.Connection, last_bronze_id: int) -> int:
     return rows
 
 
+def reconcile_bronze(conn: psycopg.Connection) -> dict[str, int]:
+    """Count where every processed bronze row ended up; unaccounted must stay 0."""
+    watermark = read_watermark(conn)
+    row = conn.execute(
+        """
+        SELECT count(*) AS bronze_rows,
+               count(*) FILTER (WHERE s.bronze_id IS NOT NULL) AS silver_accepted,
+               count(*) FILTER (WHERE q.bronze_id IS NOT NULL) AS quarantined,
+               count(*) FILTER (WHERE s.bronze_id IS NULL AND q.bronze_id IS NULL
+                                  AND e.event_id IS NOT NULL) AS superseded,
+               count(*) FILTER (WHERE s.bronze_id IS NULL AND q.bronze_id IS NULL
+                                  AND e.event_id IS NULL) AS unaccounted
+        FROM bronze.earthquakes_raw b
+        LEFT JOIN silver.earthquakes s ON s.bronze_id = b.bronze_id
+        LEFT JOIN (SELECT DISTINCT bronze_id FROM silver.quarantine) q ON q.bronze_id = b.bronze_id
+        LEFT JOIN silver.earthquakes e ON e.event_id = b.event_id
+        WHERE b.bronze_id <= %s
+        """,
+        (watermark,),
+    ).fetchone()
+    keys = ("bronze_rows", "silver_accepted", "quarantined", "superseded", "unaccounted")
+    counts = dict(zip(keys, row, strict=True))
+    logger.debug("Reconciled bronze rows: %s", counts)
+    return counts
+
+
 def run_silver_build(
     conn: psycopg.Connection, run_id: UUID, max_invalid_ratio: float
 ) -> dict[str, int]:
