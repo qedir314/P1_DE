@@ -167,15 +167,18 @@ def test_newer_version_updates_row_and_loaded_at(db_conn) -> None:
 
     revised = make_feature("event-1", updated_ms=1755381252040 + 100000)
     revised["properties"]["status"] = "deleted"
-    insert_bronze(db_conn, revised)
-    metrics = build_silver(db_conn, RUN_ID)
+    revised_bronze_id = insert_bronze(db_conn, revised)
+    second_run_id = uuid4()
+    metrics = build_silver(db_conn, second_run_id)
 
     assert metrics["rows_silver"] == 1
-    status, loaded_after = db_conn.execute(
-        "SELECT status, loaded_at FROM silver.earthquakes"
+    status, loaded_after, bronze_id, run_id = db_conn.execute(
+        "SELECT status, loaded_at, bronze_id, run_id FROM silver.earthquakes"
     ).fetchone()
     assert status == "deleted"
     assert loaded_after > loaded_before
+    assert bronze_id == revised_bronze_id
+    assert run_id == second_run_id
 
 
 def test_newer_timestamp_with_same_values_is_a_no_op(db_conn) -> None:
@@ -294,3 +297,20 @@ def test_deleted_status_reaches_silver(db_conn) -> None:
 
     assert metrics["rows_silver"] == 1
     assert db_conn.execute("SELECT status FROM silver.earthquakes").fetchone()[0] == "deleted"
+
+
+def test_staging_holds_only_the_latest_build(db_conn) -> None:
+    insert_bronze(db_conn, make_feature("first"))
+    build_silver(db_conn, RUN_ID)
+    assert _count(db_conn, "silver.earthquakes_stage") == 1
+
+    insert_bronze(db_conn, make_feature("second"))
+    build_silver(db_conn, RUN_ID)
+
+    event_ids = [
+        row[0]
+        for row in db_conn.execute(
+            "SELECT event_id FROM silver.earthquakes_stage ORDER BY event_id"
+        )
+    ]
+    assert event_ids == ["second"]
