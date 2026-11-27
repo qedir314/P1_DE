@@ -56,8 +56,9 @@ CREATE TABLE silver.quarantine (
 
 CREATE INDEX quarantine_run_id_idx ON silver.quarantine (run_id);
 
--- Rebuilt by every silver build, so it is UNLOGGED and keyed by bronze_id: one
--- bronze row may stage several versions of the same event.
+-- Rebuilt by every silver build, so it is UNLOGGED. It is keyed by bronze_id,
+-- because one build may stage several bronze rows that are versions of the same
+-- event, so event_id cannot be the key.
 CREATE UNLOGGED TABLE silver.earthquakes_stage (
     LIKE silver.earthquakes INCLUDING DEFAULTS
 );
