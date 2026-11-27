@@ -26,13 +26,14 @@ The build fails when the ratio is **above** `QUALITY_MAX_INVALID_RATIO` (default
 
 ## How to look at the damage
 
-Quarantine rows per rule code, for the bronze rows the silver step has not published yet:
+Quarantine rows per rule code, for the bronze rows the silver step has not published yet
+(`0` covers a database whose first build failed, when no watermark row exists yet):
 
 ```sql
 SELECT q.rule_code, count(*)
 FROM silver.quarantine q
-JOIN ops.watermarks w ON w.name = 'silver_last_bronze_id'
-WHERE q.bronze_id > w.value::bigint
+WHERE q.bronze_id > COALESCE(
+    (SELECT value::bigint FROM ops.watermarks WHERE name = 'silver_last_bronze_id'), 0)
 GROUP BY q.rule_code
 ORDER BY count(*) DESC;
 ```
@@ -48,11 +49,21 @@ LIMIT 10;
 
 ## Recovery A: the data really is bad
 
-Run once with the gate disabled, then go back to the normal threshold:
+Repeat the command that failed with the gate disabled, then go back to the normal threshold. For a
+failed backfill that is the same backfill: its chunks are already `done`, so it fetches nothing new
+and only validates the pending bronze rows again.
+
+```sh
+QUALITY_MAX_INVALID_RATIO=1 python -m quake_pipeline run --mode backfill --start 2025-06-01 --end 2025-06-03
+```
+
+For an incremental run the command is:
 
 ```sh
 QUALITY_MAX_INVALID_RATIO=1 python -m quake_pipeline run --mode incremental
 ```
+
+With Compose, add the variable to the same run:
 
 ```sh
 docker compose run --rm -e QUALITY_MAX_INVALID_RATIO=1 pipeline run --mode incremental
@@ -68,7 +79,9 @@ Fix the rule in a normal pull request, remove the quarantine rows for the pendin
 run normally:
 
 ```sql
-DELETE FROM silver.quarantine WHERE bronze_id > (SELECT value::bigint FROM ops.watermarks WHERE name = 'silver_last_bronze_id');
+DELETE FROM silver.quarantine
+WHERE bronze_id > COALESCE(
+    (SELECT value::bigint FROM ops.watermarks WHERE name = 'silver_last_bronze_id'), 0);
 ```
 
 The delete is safe because those bronze rows are validated again on the next run; it is needed
