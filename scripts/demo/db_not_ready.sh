@@ -11,7 +11,8 @@ project="quake-db-ready-$suffix"
 image="$project-pipeline"
 recovery_log="$work_dir/recovery.log"
 timeout_log="$work_dir/timeout.log"
-timeout_seconds=8
+timeout_seconds=15
+timeout_margin_seconds=5
 
 export POSTGRES_DB=quakes_demo POSTGRES_USER=quakes_demo
 POSTGRES_PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
@@ -85,8 +86,8 @@ run_pipeline() {
 
 printf '\nPreparing the demo database and applying migrations.\n'
 stack build pipeline
-stack up -d --no-build postgres migrate mock-api
-stack wait migrate
+stack up -d --no-build postgres mock-api
+stack run --rm -T migrate
 stack stop postgres
 
 printf '\nCase 1. Start the pipeline with PostgreSQL stopped.\n'
@@ -112,14 +113,20 @@ grep -Fq 'Pipeline run succeeded' "$recovery_log" || fail 'The pipeline did not 
 stack stop postgres
 printf '\nCase 2. Leave PostgreSQL stopped with DB_CONNECT_TIMEOUT_SECONDS=%s.\n' "$timeout_seconds"
 pipeline_status=0
+started=$SECONDS
 run_pipeline "$timeout_seconds" 2>&1 | tee "$timeout_log" || pipeline_status=$?
+elapsed=$((SECONDS - started))
 [[ $pipeline_status == 1 ]] || fail "Expected pipeline exit code 1, got $pipeline_status."
 grep -Fq 'Could not connect to PostgreSQL' "$timeout_log" || fail 'No connection error was logged.'
 grep -Fq "in $timeout_seconds seconds (DB_CONNECT_TIMEOUT_SECONDS)" "$timeout_log" \
     || fail 'The connection error did not report the configured timeout.'
+# Allow a small margin for the Compose command and the final driver attempt.
+if ((elapsed > timeout_seconds + timeout_margin_seconds)); then
+    fail "The timeout case took ${elapsed}s, exceeding the ${timeout_seconds}s budget plus ${timeout_margin_seconds}s of overhead."
+fi
 if grep -Fq 'Traceback (most recent call last)' "$recovery_log" "$timeout_log"; then
     fail 'A traceback appeared in the pipeline output.'
 fi
 
-printf '\nDemo passed. The delayed database recovered and the timeout case exited with code %s.\n' \
-    "$pipeline_status"
+printf '\nDemo passed. The delayed database recovered. The timeout case exited with code %s in %ss.\n' \
+    "$pipeline_status" "$elapsed"
