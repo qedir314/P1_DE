@@ -3,12 +3,13 @@
 import hashlib
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from uuid import UUID
 
 import psycopg
+from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from quake_pipeline.db.bulk import bulk_upsert
@@ -239,3 +240,57 @@ def stage_bronze(
         )
 
     return StageResult(rows_validated, rows_quarantined, last_bronze_id)
+
+
+def publish_stage(conn: psycopg.Connection, last_bronze_id: int) -> int:
+    """Publish the newest staged version of each event and advance the watermark."""
+    published_columns = [*BUSINESS_COLUMNS, "record_hash", "bronze_id", "run_id", "loaded_at"]
+    insert_list = sql.SQL(", ").join(sql.Identifier(column) for column in published_columns)
+    business_list = sql.SQL(", ").join(sql.Identifier(column) for column in BUSINESS_COLUMNS)
+    assignments = sql.SQL(", ").join(
+        sql.SQL("{} = EXCLUDED.{}").format(sql.Identifier(column), sql.Identifier(column))
+        for column in published_columns
+        if column != "event_id"
+    )
+    statement = sql.SQL(
+        """
+        INSERT INTO silver.earthquakes ({})
+        SELECT DISTINCT ON (event_id) {}, record_hash, bronze_id, run_id, now()
+        FROM silver.earthquakes_stage
+        ORDER BY event_id, source_updated_at DESC, bronze_id DESC
+        ON CONFLICT (event_id) DO UPDATE SET {}
+        WHERE EXCLUDED.source_updated_at > silver.earthquakes.source_updated_at
+          AND EXCLUDED.record_hash <> silver.earthquakes.record_hash
+        """
+    ).format(insert_list, business_list, assignments)
+
+    with conn.transaction():
+        rows = conn.execute(statement).rowcount
+        write_watermark(conn, last_bronze_id)
+    logger.debug("Published %s silver rows", rows)
+    return rows
+
+
+def build_silver(conn: psycopg.Connection, run_id: UUID) -> dict[str, int]:
+    """Validate new bronze rows, publish them into silver and advance the watermark."""
+    now = datetime.now(UTC)
+    watermark = read_watermark(conn)
+    logger.info("Silver build starting after bronze_id %s", watermark)
+
+    staged = stage_bronze(conn, run_id, watermark, now)
+    if staged.rows_validated == 0:
+        logger.info("Silver build found no new bronze rows")
+        return {"rows_validated": 0, "rows_quarantined": 0, "rows_silver": 0}
+
+    rows_silver = publish_stage(conn, staged.last_bronze_id)
+    logger.info(
+        "Silver build validated %s rows, quarantined %s, published %s",
+        staged.rows_validated,
+        staged.rows_quarantined,
+        rows_silver,
+    )
+    return {
+        "rows_validated": staged.rows_validated,
+        "rows_quarantined": staged.rows_quarantined,
+        "rows_silver": rows_silver,
+    }
