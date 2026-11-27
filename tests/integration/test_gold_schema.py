@@ -1,6 +1,6 @@
 """Check that migration 006 created the gold star schema the contract describes."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from uuid import UUID
 
 import psycopg
@@ -100,6 +100,25 @@ def test_gold_columns_match_contract(
     db_conn: psycopg.Connection, table: str, expected: list[tuple[str, str]]
 ) -> None:
     assert _columns(db_conn, table) == expected
+
+
+def test_dim_date_covers_2000_to_2035(db_conn: psycopg.Connection) -> None:
+    row = db_conn.execute(
+        "SELECT count(*), min(full_date), max(full_date), min(date_key), max(date_key)"
+        " FROM gold.dim_date"
+    ).fetchone()
+
+    assert row == (13149, date(2000, 1, 1), date(2035, 12, 31), 20000101, 20351231)
+
+
+def test_dim_date_attributes(db_conn: psycopg.Connection) -> None:
+    query = (
+        "SELECT year, quarter, month, month_name, day, day_of_week, is_weekend"
+        " FROM gold.dim_date WHERE date_key = %s"
+    )
+
+    assert db_conn.execute(query, (20240229,)).fetchone() == (2024, 1, 2, "February", 29, 4, False)
+    assert db_conn.execute(query, (20251227,)).fetchone()[5:] == (6, True)
 
 
 def test_type1_natural_keys_are_unique(db_conn: psycopg.Connection) -> None:

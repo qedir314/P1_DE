@@ -81,3 +81,18 @@ COMMENT ON TABLE gold.dim_earthquake IS
     'SCD Type 2: one row per version of an earthquake event, valid from valid_from to valid_to.';
 COMMENT ON TABLE gold.fact_earthquake IS
     'One row per earthquake event, pointing to the current version in dim_earthquake.';
+
+-- One row per day. date_key is yyyymmdd; day_of_week is ISO (1 Monday to 7 Sunday); FMMonth gives
+-- the English month name without the padding that the plain Month pattern adds.
+INSERT INTO gold.dim_date (date_key, full_date, year, quarter, month, month_name, day, day_of_week,
+                           is_weekend)
+SELECT to_char(d, 'YYYYMMDD')::int,
+       d::date,
+       EXTRACT(YEAR FROM d)::int,
+       EXTRACT(QUARTER FROM d)::int,
+       EXTRACT(MONTH FROM d)::int,
+       to_char(d, 'FMMonth'),
+       EXTRACT(DAY FROM d)::int,
+       EXTRACT(ISODOW FROM d)::int,
+       EXTRACT(ISODOW FROM d) IN (6, 7)
+FROM generate_series(TIMESTAMP '2000-01-01', TIMESTAMP '2035-12-31', INTERVAL '1 day') AS g(d);
