@@ -6,7 +6,7 @@ before and after a repeated run, a repeated backfill, a split backfill and incre
 """
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Thread
 from uuid import uuid4
@@ -31,6 +31,9 @@ RANGE_SPLIT = datetime(2025, 1, 4, tzinfo=UTC)
 RANGE_END = datetime(2025, 1, 6, tzinfo=UTC)
 # The default BACKFILL_FLOOR_DATE, sent as starttime by incremental runs.
 FLOOR = datetime(2018, 1, 1, tzinfo=UTC)
+# The valid fixture was last updated on 5 January and the revised one on 7 and 8 January.
+BEFORE_REVISIONS = datetime(2025, 1, 6, 12, 0, tzinfo=UTC)
+AFTER_REVISIONS = datetime(2025, 2, 1, tzinfo=UTC)
 
 VALID_FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "usgs_valid.json"
 FIXTURE_TOTAL = len(json.loads(VALID_FIXTURE.read_text(encoding="utf-8"))["features"])
@@ -221,3 +224,48 @@ def test_backfill_a_then_b_equals_backfill_a_plus_b(db_conn, mock_usgs):
 
     # Other chunks, run ids and gold loads, but the same business data in every table.
     assert table_checksums(db_conn) == a_then_b
+
+
+def test_incremental_without_new_data_changes_nothing(db_conn, mock_usgs):
+    run_pipeline(db_conn, "backfill", RANGE_START, RANGE_END)
+    _assert_loaded(db_conn)
+    before = table_checksums(db_conn, business_only=False)
+
+    # The first run has no watermark and looks back 30 days; the second starts from the
+    # watermark the first one wrote. The fixture was last updated in January 2025.
+    for _ in range(2):
+        metrics = run_pipeline(db_conn, "incremental", FLOOR, datetime.now(UTC))
+        assert (metrics["rows_bronze"], metrics["rows_silver"], metrics["rows_gold"]) == (0, 0, 0)
+        assert table_checksums(db_conn, business_only=False) == before
+        assert count_rows(db_conn, "ops.watermarks") > 0
+
+
+def test_revised_events_are_applied_once(db_conn, mock_usgs):
+    run_pipeline(db_conn, "backfill", RANGE_START, RANGE_END)
+    _assert_loaded(db_conn)
+    loaded = table_checksums(db_conn, business_only=False)
+    versions_before = count_rows(db_conn, "gold.dim_earthquake")
+
+    # An incremental run that ends before the revisions changes nothing but sets the watermark.
+    run_pipeline(db_conn, "incremental", FLOOR, BEFORE_REVISIONS)
+    assert table_checksums(db_conn, business_only=False) == loaded
+
+    mock_usgs.configure({"dataset": "revised"})
+    revised = run_pipeline(db_conn, "incremental", FLOOR, AFTER_REVISIONS)
+
+    assert revised["rows_bronze"] > 0
+    assert count_rows(db_conn, "gold.dim_earthquake") > versions_before
+    current, events = db_conn.execute(
+        "SELECT count(*) FILTER (WHERE is_current), count(DISTINCT event_id)"
+        " FROM gold.dim_earthquake"
+    ).fetchone()
+    assert current == events
+    assert count_rows(db_conn, "gold.fact_earthquake") == count_rows(db_conn, "silver.earthquakes")
+    applied = table_checksums(db_conn, business_only=False)
+
+    # Repeat both ways: an incremental run after the revisions, then a real re-fetch of the range.
+    run_pipeline(db_conn, "incremental", FLOOR, AFTER_REVISIONS + timedelta(days=1))
+    db_conn.execute("DELETE FROM ops.ingestion_checkpoints")
+    run_pipeline(db_conn, "backfill", RANGE_START, RANGE_END)
+
+    assert table_checksums(db_conn, business_only=False) == applied
