@@ -10,8 +10,16 @@ new type raises `SchemaDriftError`. Findings are stored in
 import logging
 from dataclasses import dataclass
 from typing import Any
+from uuid import UUID
 
-from quake_pipeline.ingestion.expected_schema import EXPECTED_FIELDS, FieldSpec
+import psycopg
+
+from quake_pipeline.errors import SchemaDriftError
+from quake_pipeline.ingestion.expected_schema import (
+    EXPECTED_API_VERSION,
+    EXPECTED_FIELDS,
+    FieldSpec,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -121,3 +129,89 @@ def check_api_version(observed: Any, last_seen: str) -> DriftFinding | None:
     if not isinstance(observed, str) or not observed or observed == last_seen:
         return None
     return DriftFinding(KIND_API_VERSION_CHANGED, API_VERSION_FIELD, last_seen, observed, False)
+
+
+_INSERT_FINDING = """
+    INSERT INTO ops.schema_drift_events (run_id, kind, field, expected, observed)
+    SELECT %(run_id)s::uuid, %(kind)s::text, %(field)s::text, %(expected)s::text,
+           %(observed)s::text
+    WHERE NOT EXISTS (
+        SELECT 1 FROM ops.schema_drift_events
+        WHERE run_id = %(run_id)s::uuid
+          AND kind = %(kind)s::text
+          AND field IS NOT DISTINCT FROM %(field)s::text
+    )
+"""
+
+
+def read_last_seen_version(conn: psycopg.Connection) -> str:
+    """Return the API version of the newest version-change row, or the expected one."""
+    row = conn.execute(
+        """
+        SELECT observed FROM ops.schema_drift_events
+        WHERE kind = %s
+        ORDER BY drift_id DESC
+        LIMIT 1
+        """,
+        (KIND_API_VERSION_CHANGED,),
+    ).fetchone()
+    if row is None or row[0] is None:
+        return EXPECTED_API_VERSION
+    return row[0]
+
+
+def record_findings(conn: psycopg.Connection, run_id: UUID, findings: list[DriftFinding]) -> int:
+    """Store one row per finding, skipping a finding already stored for this run; no commit."""
+    inserted = 0
+    for finding in findings:
+        inserted += conn.execute(
+            _INSERT_FINDING,
+            {
+                "run_id": run_id,
+                "kind": finding.kind,
+                "field": finding.field,
+                "expected": finding.expected,
+                "observed": finding.observed,
+            },
+        ).rowcount
+    return inserted
+
+
+def check_page(conn: psycopg.Connection, run_id: UUID, page: dict) -> list[DriftFinding]:
+    """Check one page, store its findings and raise when a required field is in trouble."""
+    features = page.get("features")
+    if not isinstance(features, list):
+        features = []
+
+    findings = check_features(features)
+    metadata = page.get("metadata")
+    if isinstance(metadata, dict):
+        version = check_api_version(metadata.get("api"), read_last_seen_version(conn))
+        if version is not None:
+            findings.append(version)
+    else:
+        logger.debug("Page without metadata; skipping the API version check")
+    findings.sort(key=lambda finding: (finding.kind, finding.field or ""))
+
+    if not findings:
+        return []
+
+    with conn.transaction():
+        inserted = record_findings(conn, run_id, findings)
+    if inserted:
+        pairs = ", ".join(f"{finding.kind}:{finding.field}" for finding in findings)
+        logger.warning("Recorded %s new drift findings for this page: %s", inserted, pairs)
+
+    blocking = [finding for finding in findings if finding.blocking]
+    if blocking:
+        details = ", ".join(
+            f"{finding.field} is {'missing' if finding.kind == KIND_FIELD_MISSING else 'retyped'}"
+            for finding in blocking
+        )
+        logger.error(
+            "API response changed: %s in all %s records of the page", details, len(features)
+        )
+        raise SchemaDriftError(
+            f"API response changed: {details} in all {len(features)} records of the page"
+        )
+    return findings
