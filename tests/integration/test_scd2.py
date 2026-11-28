@@ -8,6 +8,7 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
+from quake_pipeline.gold import scd2
 from quake_pipeline.gold.scd2 import OPEN_VALID_TO, load_dim_earthquake
 
 pytestmark = pytest.mark.integration
@@ -223,3 +224,103 @@ def test_url_is_overwritten_on_all_versions(db_conn: psycopg.Connection) -> None
     versions = _versions(db_conn, "event-1")
     assert len(versions) == 2
     assert [v["url"] for v in versions] == ["https://b.test", "https://b.test"]
+
+
+def test_null_alert_change_is_detected(db_conn: psycopg.Connection) -> None:
+    _put_silver_row(db_conn, "alerted", source_updated_at=T1, alert=None)
+    _put_silver_row(db_conn, "quiet", source_updated_at=T1, alert=None)
+    load_dim_earthquake(db_conn, uuid4())
+
+    _put_silver_row(db_conn, "alerted", source_updated_at=T2, alert="green")
+    _put_silver_row(db_conn, "quiet", source_updated_at=T2, alert=None)
+    load_dim_earthquake(db_conn, uuid4())
+
+    assert [v["alert"] for v in _versions(db_conn, "alerted")] == [None, "green"]
+    assert len(_versions(db_conn, "quiet")) == 1
+
+
+def test_reverted_attributes_open_third_version(db_conn: psycopg.Connection) -> None:
+    for moment, status in ((T1, "automatic"), (T2, "reviewed"), (T3, "automatic")):
+        _put_silver_row(db_conn, "event-1", source_updated_at=moment, status=status)
+        load_dim_earthquake(db_conn, uuid4())
+
+    assert [v["status"] for v in _versions(db_conn, "event-1")] == [
+        "automatic",
+        "reviewed",
+        "automatic",
+    ]
+
+
+def test_loaded_after_limits_the_rows(db_conn: psycopg.Connection) -> None:
+    _put_silver_row(
+        db_conn, "older", source_updated_at=T1, loaded_at=datetime(2025, 1, 1, tzinfo=UTC)
+    )
+    _put_silver_row(
+        db_conn, "newer", source_updated_at=T1, loaded_at=datetime(2025, 1, 3, tzinfo=UTC)
+    )
+
+    limited = load_dim_earthquake(db_conn, uuid4(), datetime(2025, 1, 2, tzinfo=UTC))
+
+    assert limited == 1
+    assert _versions(db_conn, "older") == []
+    assert len(_versions(db_conn, "newer")) == 1
+
+    full = load_dim_earthquake(db_conn, uuid4(), None)
+
+    assert full == 1
+    assert len(_versions(db_conn, "older")) == 1
+
+
+def test_failure_between_close_and_open_rolls_back(
+    db_conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _put_silver_row(db_conn, "event-1", source_updated_at=T1)
+    load_dim_earthquake(db_conn, uuid4())
+    _put_silver_row(db_conn, "event-1", source_updated_at=T2, status="reviewed")
+
+    def fail(*args: object, **kwargs: object) -> int:
+        raise RuntimeError("simulated crash after the close")
+
+    monkeypatch.setattr(scd2, "_open_new_versions", fail)
+
+    with pytest.raises(RuntimeError):
+        load_dim_earthquake(db_conn, uuid4())
+
+    [version] = _versions(db_conn, "event-1")
+    assert (version["status"], version["is_current"]) == ("automatic", True)
+    assert version["valid_to"] == OPEN_VALID_TO
+
+
+def test_loader_joins_the_callers_transaction(db_conn: psycopg.Connection) -> None:
+    _put_silver_row(db_conn, "event-1", source_updated_at=T1)
+
+    with db_conn.transaction():
+        load_dim_earthquake(db_conn, uuid4())
+        raise psycopg.Rollback()
+
+    assert db_conn.execute("SELECT count(*) FROM gold.dim_earthquake").fetchone()[0] == 0
+
+
+def test_every_event_has_exactly_one_current_row(db_conn: psycopg.Connection) -> None:
+    _put_silver_row(db_conn, "three", source_updated_at=T1)
+    _put_silver_row(db_conn, "one", source_updated_at=T1)
+    _put_silver_row(db_conn, "two", source_updated_at=T1)
+    _put_silver_row(db_conn, "late", source_updated_at=T2)
+    load_dim_earthquake(db_conn, uuid4())
+
+    _put_silver_row(db_conn, "three", source_updated_at=T2, status="reviewed")
+    _put_silver_row(db_conn, "two", source_updated_at=T2, title="M 2.4")
+    _put_silver_row(db_conn, "late", source_updated_at=T1, status="reviewed")
+    load_dim_earthquake(db_conn, uuid4())
+
+    _put_silver_row(db_conn, "three", source_updated_at=T3, status="deleted")
+    load_dim_earthquake(db_conn, uuid4())
+
+    counts = dict(
+        db_conn.execute(
+            "SELECT event_id, count(*) FROM gold.dim_earthquake GROUP BY event_id"
+        ).fetchall()
+    )
+    assert counts == {"three": 3, "one": 1, "two": 2, "late": 1}
+    assert _events_without_exactly_one_current(db_conn) == []
+    assert _broken_chains(db_conn) == []
