@@ -21,52 +21,53 @@ GOLD_TABLES = {
     "fact_earthquake",
 }
 
+# (column name, data type, is_nullable) in table order, as in contract section 7.
 DIM_EARTHQUAKE_COLUMNS = [
-    ("earthquake_key", "bigint"),
-    ("event_id", "text"),
-    ("title", "text"),
-    ("place", "text"),
-    ("region", "text"),
-    ("status", "text"),
-    ("alert", "text"),
-    ("tsunami", "boolean"),
-    ("url", "text"),
-    ("valid_from", TIMESTAMPTZ),
-    ("valid_to", TIMESTAMPTZ),
-    ("is_current", "boolean"),
-    ("record_hash", "text"),
-    ("run_id", "uuid"),
+    ("earthquake_key", "bigint", "NO"),
+    ("event_id", "text", "NO"),
+    ("title", "text", "YES"),
+    ("place", "text", "YES"),
+    ("region", "text", "NO"),
+    ("status", "text", "NO"),
+    ("alert", "text", "YES"),
+    ("tsunami", "boolean", "NO"),
+    ("url", "text", "YES"),
+    ("valid_from", TIMESTAMPTZ, "NO"),
+    ("valid_to", TIMESTAMPTZ, "NO"),
+    ("is_current", "boolean", "NO"),
+    ("record_hash", "text", "NO"),
+    ("run_id", "uuid", "NO"),
 ]
 
 FACT_EARTHQUAKE_COLUMNS = [
-    ("event_id", "text"),
-    ("earthquake_key", "bigint"),
-    ("date_key", "integer"),
-    ("network_key", "integer"),
-    ("mag_type_key", "integer"),
-    ("event_type_key", "integer"),
-    ("event_time", TIMESTAMPTZ),
-    ("latitude", DOUBLE),
-    ("longitude", DOUBLE),
-    ("depth_km", DOUBLE),
-    ("magnitude", "numeric"),
-    ("significance", "integer"),
-    ("felt_reports", "integer"),
-    ("station_count", "integer"),
-    ("cdi", "numeric"),
-    ("mmi", "numeric"),
-    ("azimuthal_gap", DOUBLE),
-    ("rms", DOUBLE),
-    ("source_updated_at", TIMESTAMPTZ),
-    ("run_id", "uuid"),
-    ("loaded_at", TIMESTAMPTZ),
+    ("event_id", "text", "NO"),
+    ("earthquake_key", "bigint", "NO"),
+    ("date_key", "integer", "NO"),
+    ("network_key", "integer", "NO"),
+    ("mag_type_key", "integer", "NO"),
+    ("event_type_key", "integer", "NO"),
+    ("event_time", TIMESTAMPTZ, "NO"),
+    ("latitude", DOUBLE, "NO"),
+    ("longitude", DOUBLE, "NO"),
+    ("depth_km", DOUBLE, "YES"),
+    ("magnitude", "numeric", "YES"),
+    ("significance", "integer", "YES"),
+    ("felt_reports", "integer", "YES"),
+    ("station_count", "integer", "YES"),
+    ("cdi", "numeric", "YES"),
+    ("mmi", "numeric", "YES"),
+    ("azimuthal_gap", DOUBLE, "YES"),
+    ("rms", DOUBLE, "YES"),
+    ("source_updated_at", TIMESTAMPTZ, "NO"),
+    ("run_id", "uuid", "NO"),
+    ("loaded_at", TIMESTAMPTZ, "NO"),
 ]
 
 
-def _columns(conn: psycopg.Connection, table: str) -> list[tuple[str, str]]:
+def _columns(conn: psycopg.Connection, table: str) -> list[tuple]:
     return conn.execute(
         """
-        SELECT column_name, data_type
+        SELECT column_name, data_type, is_nullable, numeric_precision, numeric_scale
         FROM information_schema.columns
         WHERE table_schema = 'gold' AND table_name = %s
         ORDER BY ordinal_position
@@ -97,9 +98,19 @@ def test_gold_tables_exist(db_conn: psycopg.Connection) -> None:
     [("dim_earthquake", DIM_EARTHQUAKE_COLUMNS), ("fact_earthquake", FACT_EARTHQUAKE_COLUMNS)],
 )
 def test_gold_columns_match_contract(
-    db_conn: psycopg.Connection, table: str, expected: list[tuple[str, str]]
+    db_conn: psycopg.Connection, table: str, expected: list[tuple[str, str, str]]
 ) -> None:
-    assert _columns(db_conn, table) == expected
+    assert [row[:3] for row in _columns(db_conn, table)] == expected
+
+
+def test_fact_numeric_columns_are_four_by_two(db_conn: psycopg.Connection) -> None:
+    numeric = {
+        row[0]: (row[3], row[4])
+        for row in _columns(db_conn, "fact_earthquake")
+        if row[1] == "numeric"
+    }
+
+    assert numeric == {"magnitude": (4, 2), "cdi": (4, 2), "mmi": (4, 2)}
 
 
 def test_dim_date_covers_2000_to_2035(db_conn: psycopg.Connection) -> None:
