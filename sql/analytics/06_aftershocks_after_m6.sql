@@ -1,0 +1,28 @@
+-- Question: How many events followed each magnitude 6+ event in the same region within 7 days?
+-- Technique: CTE + LEFT JOIN on a time range + COUNT
+-- Tables: gold.fact_earthquake, gold.dim_earthquake
+-- Limit: "same region" is the text after the last comma of the place, not a distance.
+WITH events AS (
+    SELECT f.event_id, f.event_time, f.magnitude, d.region, d.title
+    FROM gold.fact_earthquake AS f
+    JOIN gold.dim_earthquake AS d ON d.earthquake_key = f.earthquake_key
+),
+mainshocks AS (
+    SELECT event_id, event_time, region, magnitude, title
+    FROM events
+    WHERE magnitude >= 6
+)
+SELECT m.event_id,
+       m.event_time,
+       m.region,
+       m.magnitude,
+       m.title,
+       COUNT(a.event_id) AS aftershock_count
+FROM mainshocks AS m
+LEFT JOIN events AS a
+       ON a.region = m.region
+      AND a.event_id <> m.event_id
+      AND a.event_time > m.event_time
+      AND a.event_time <= m.event_time + INTERVAL '7 days'
+GROUP BY m.event_id, m.event_time, m.region, m.magnitude, m.title
+ORDER BY aftershock_count DESC, m.event_time, m.event_id;
