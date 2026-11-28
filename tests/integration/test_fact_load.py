@@ -9,6 +9,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from quake_pipeline.gold import facts
 from quake_pipeline.gold.facts import WATERMARK_NAME, load_gold
 
 pytestmark = pytest.mark.integration
@@ -317,3 +318,73 @@ def test_full_reload_after_deleting_watermark_changes_nothing(db_conn: psycopg.C
     )
     assert _count(db_conn, "gold.dim_earthquake") == 3
     assert _watermark_row(db_conn) is not None
+
+
+def _fail(*args: object, **kwargs: object) -> None:
+    raise RuntimeError("simulated crash inside load_gold")
+
+
+def _gold_state(conn: psycopg.Connection) -> tuple:
+    return (
+        conn.execute("SELECT * FROM gold.dim_earthquake ORDER BY earthquake_key").fetchall(),
+        conn.execute("SELECT * FROM gold.fact_earthquake ORDER BY event_id").fetchall(),
+        _watermark_row(conn),
+    )
+
+
+def test_crash_on_first_load_leaves_gold_and_watermark_empty(
+    db_conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for index in range(3):
+        _insert_silver_row(db_conn, f"e{index}", loaded_at=L1)
+    monkeypatch.setattr(facts, "_write_watermark", _fail)
+
+    with pytest.raises(RuntimeError):
+        load_gold(db_conn, uuid4())
+
+    for table in (
+        "gold.dim_network",
+        "gold.dim_magnitude_type",
+        "gold.dim_event_type",
+        "gold.dim_earthquake",
+        "gold.fact_earthquake",
+        "ops.watermarks",
+    ):
+        assert _count(db_conn, table) == 0, table
+
+
+def test_crash_during_revision_load_keeps_previous_state_then_recovers(
+    db_conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _insert_silver_row(db_conn, "e1", loaded_at=L1)
+    _insert_silver_row(db_conn, "e2", loaded_at=L1)
+    load_gold(db_conn, uuid4())
+    before = _gold_state(db_conn)
+
+    _revise_silver_row(
+        db_conn, "e1", loaded_at=L2, status="reviewed", title="M 3.0", magnitude=Decimal("3.00")
+    )
+    monkeypatch.setattr(facts, "upsert_facts", _fail)
+    with pytest.raises(RuntimeError):
+        load_gold(db_conn, uuid4())
+
+    assert _gold_state(db_conn) == before
+    current = db_conn.execute(
+        "SELECT count(*) FROM gold.dim_earthquake WHERE event_id = 'e1' AND is_current"
+    ).fetchone()[0]
+    assert current == 1
+
+    monkeypatch.undo()
+    assert load_gold(db_conn, uuid4()) == {"rows_gold": 1, "scd2_versions_opened": 1}
+
+
+def test_event_date_outside_dim_date_fails_the_whole_load(db_conn: psycopg.Connection) -> None:
+    _insert_silver_row(db_conn, "e1", loaded_at=L1)
+    _insert_silver_row(db_conn, "e2", loaded_at=L1, event_time=datetime(1999, 6, 1, tzinfo=UTC))
+    _insert_silver_row(db_conn, "e3", loaded_at=L1)
+
+    with pytest.raises(psycopg.errors.NotNullViolation):
+        load_gold(db_conn, uuid4())
+
+    assert _count(db_conn, "gold.fact_earthquake") == 0
+    assert _watermark_row(db_conn) is None
