@@ -31,6 +31,17 @@ TRACKED_HASH_SQL = sql.SQL(
     " 'UTF8')), 'hex')"
 )
 
+# Silver rows whose tracked values differ from the current version but that are not newer than it.
+# They cannot be placed in the chain without rewriting it, so the load skips them and logs them.
+_COUNT_LATE_VERSIONS = sql.SQL("""
+    SELECT count(*)
+    FROM silver.earthquakes AS s
+    JOIN gold.dim_earthquake AS d ON d.event_id = s.event_id AND d.is_current
+    WHERE (%(loaded_after)s::timestamptz IS NULL OR s.loaded_at > %(loaded_after)s)
+      AND s.source_updated_at <= d.valid_from
+      AND d.record_hash <> {hash}
+""").format(hash=TRACKED_HASH_SQL)
+
 _CLOSE_CHANGED_VERSIONS = sql.SQL("""
     UPDATE gold.dim_earthquake AS d
     SET valid_to = s.source_updated_at, is_current = false
@@ -54,6 +65,11 @@ _OPEN_NEW_VERSIONS = sql.SQL("""
 """).format(hash=TRACKED_HASH_SQL)
 
 
+def _count_late_versions(conn: psycopg.Connection, loaded_after: datetime | None) -> int:
+    """Count changed silver rows that are not newer than the current version."""
+    return conn.execute(_COUNT_LATE_VERSIONS, {"loaded_after": loaded_after}).fetchone()[0]
+
+
 def _close_changed_versions(conn: psycopg.Connection, loaded_after: datetime | None) -> int:
     """Close the current version of every event whose tracked attributes changed."""
     return conn.execute(_CLOSE_CHANGED_VERSIONS, {"loaded_after": loaded_after}).rowcount
@@ -72,6 +88,12 @@ def load_dim_earthquake(
 ) -> int:
     """Apply the SCD2 changes from silver; return how many versions were opened now."""
     with conn.transaction():
+        late = _count_late_versions(conn, loaded_after)
+        if late:
+            logger.warning(
+                "dim_earthquake: skipped %s silver rows that are not newer than the current version",
+                late,
+            )
         closed = _close_changed_versions(conn, loaded_after)
         opened = _open_new_versions(conn, run_id, loaded_after)
     logger.info("dim_earthquake: %s versions closed, %s versions opened", closed, opened)

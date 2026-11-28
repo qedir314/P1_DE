@@ -159,3 +159,36 @@ def test_three_versions_form_a_gapless_chain(db_conn: psycopg.Connection) -> Non
     assert [v["is_current"] for v in versions] == [False, False, True]
     assert _broken_chains(db_conn) == []
     assert _events_without_exactly_one_current(db_conn) == []
+
+
+def test_late_older_version_does_not_corrupt_chain(
+    db_conn: psycopg.Connection, caplog: pytest.LogCaptureFixture
+) -> None:
+    _put_silver_row(db_conn, "event-1", source_updated_at=T1)
+    load_dim_earthquake(db_conn, uuid4())
+    _put_silver_row(db_conn, "event-1", source_updated_at=T3, status="reviewed")
+    load_dim_earthquake(db_conn, uuid4())
+    before = _versions(db_conn, "event-1")
+
+    _put_silver_row(db_conn, "event-1", source_updated_at=T2, status="deleted")
+    opened = load_dim_earthquake(db_conn, uuid4())
+
+    assert opened == 0
+    assert _versions(db_conn, "event-1") == before
+    assert len(before) == 2
+    assert "not newer than the current version" in caplog.text
+
+
+def test_same_timestamp_with_different_attributes_is_skipped(
+    db_conn: psycopg.Connection, caplog: pytest.LogCaptureFixture
+) -> None:
+    _put_silver_row(db_conn, "event-1", source_updated_at=T1)
+    load_dim_earthquake(db_conn, uuid4())
+    before = _versions(db_conn, "event-1")
+
+    _put_silver_row(db_conn, "event-1", source_updated_at=T1, status="reviewed")
+    opened = load_dim_earthquake(db_conn, uuid4())
+
+    assert opened == 0
+    assert _versions(db_conn, "event-1") == before
+    assert "not newer than the current version" in caplog.text
