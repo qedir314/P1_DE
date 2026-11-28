@@ -1,0 +1,45 @@
+Sort  (cost=109028.08..109028.08 rows=2 width=17) (actual time=294.834..301.912 rows=2 loops=1)
+  Sort Key: (count(*)) DESC
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=18695 read=68637
+  ->  Finalize GroupAggregate  (cost=109027.56..109028.07 rows=2 width=17) (actual time=294.827..301.906 rows=2 loops=1)
+        Group Key: d.status
+        Buffers: shared hit=18695 read=68637
+        ->  Gather Merge  (cost=109027.56..109028.03 rows=4 width=17) (actual time=294.796..301.876 rows=6 loops=1)
+              Workers Planned: 2
+              Workers Launched: 2
+              Buffers: shared hit=18695 read=68637
+              ->  Sort  (cost=108027.54..108027.54 rows=2 width=17) (actual time=280.485..280.490 rows=2 loops=3)
+                    Sort Key: d.status
+                    Sort Method: quicksort  Memory: 25kB
+                    Buffers: shared hit=18695 read=68637
+                    Worker 0:  Sort Method: quicksort  Memory: 25kB
+                    Worker 1:  Sort Method: quicksort  Memory: 25kB
+                    ->  Partial HashAggregate  (cost=108027.51..108027.53 rows=2 width=17) (actual time=280.452..280.456 rows=2 loops=3)
+                          Group Key: d.status
+                          Batches: 1  Memory Usage: 24kB
+                          Buffers: shared hit=18679 read=68637
+                          Worker 0:  Batches: 1  Memory Usage: 24kB
+                          Worker 1:  Batches: 1  Memory Usage: 24kB
+                          ->  Parallel Hash Join  (cost=41092.77..107775.33 rows=50436 width=9) (actual time=116.795..273.479 rows=47365 loops=3)
+                                Hash Cond: (d.event_id = f.event_id)
+                                Buffers: shared hit=18679 read=68637
+                                ->  Parallel Seq Scan on dim_earthquake d  (cost=0.00..65421.85 rows=480270 width=20) (actual time=0.066..97.526 rows=385196 loops=3)
+                                      Filter: ((valid_from <= '2025-01-01 00:00:00+00'::timestamp with time zone) AND (valid_to > '2025-01-01 00:00:00+00'::timestamp with time zone))
+                                      Rows Removed by Filter: 105296
+                                      Buffers: shared hit=13910 read=42315
+                                ->  Parallel Hash  (cost=40287.92..40287.92 rows=64388 width=11) (actual time=77.776..77.777 rows=51947 loops=3)
+                                      Buckets: 262144  Batches: 1  Memory Usage: 9408kB
+                                      Buffers: shared hit=4769 read=26322
+                                      ->  Parallel Seq Scan on fact_earthquake f  (cost=0.00..40287.92 rows=64388 width=11) (actual time=10.115..60.124 rows=51947 loops=3)
+                                            Filter: ((event_time >= '2024-01-01 00:00:00+00'::timestamp with time zone) AND (event_time < '2025-01-01 00:00:00+00'::timestamp with time zone))
+                                            Rows Removed by Filter: 438543
+                                            Buffers: shared hit=4769 read=26322
+Planning:
+  Buffers: shared hit=16
+Planning Time: 0.256 ms
+JIT:
+  Functions: 57
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+  Timing: Generation 2.280 ms, Inlining 0.000 ms, Optimization 1.385 ms, Emission 23.621 ms, Total 27.286 ms
+Execution Time: 302.651 ms

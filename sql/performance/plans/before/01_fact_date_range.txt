@@ -1,0 +1,25 @@
+Finalize GroupAggregate  (cost=41637.49..42510.70 rows=3254 width=44) (actual time=93.143..96.880 rows=31 loops=1)
+  Group Key: date_key
+  Buffers: shared hit=3535 read=27570
+  ->  Gather Merge  (cost=41637.49..42396.81 rows=6508 width=44) (actual time=93.089..96.761 rows=93 loops=1)
+        Workers Planned: 2
+        Workers Launched: 2
+        Buffers: shared hit=3535 read=27570
+        ->  Sort  (cost=40637.46..40645.60 rows=3254 width=44) (actual time=88.824..88.828 rows=31 loops=3)
+              Sort Key: date_key
+              Sort Method: quicksort  Memory: 28kB
+              Buffers: shared hit=3535 read=27570
+              Worker 0:  Sort Method: quicksort  Memory: 28kB
+              Worker 1:  Sort Method: quicksort  Memory: 28kB
+              ->  Partial HashAggregate  (cost=40406.95..40447.63 rows=3254 width=44) (actual time=88.759..88.785 rows=31 loops=3)
+                    Group Key: date_key
+                    Batches: 1  Memory Usage: 129kB
+                    Buffers: shared hit=3521 read=27570
+                    Worker 0:  Batches: 1  Memory Usage: 129kB
+                    Worker 1:  Batches: 1  Memory Usage: 129kB
+                    ->  Parallel Seq Scan on fact_earthquake f  (cost=0.00..40287.92 rows=15871 width=10) (actual time=2.432..84.329 rows=13222 loops=3)
+                          Filter: ((event_time >= '2019-07-01 00:00:00+00'::timestamp with time zone) AND (event_time < '2019-08-01 00:00:00+00'::timestamp with time zone))
+                          Rows Removed by Filter: 477268
+                          Buffers: shared hit=3521 read=27570
+Planning Time: 0.143 ms
+Execution Time: 96.966 ms

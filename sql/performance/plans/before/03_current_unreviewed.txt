@@ -1,0 +1,31 @@
+Limit  (cost=65321.64..65321.69 rows=20 width=14) (actual time=111.343..116.043 rows=16 loops=1)
+  Buffers: shared hit=13062 read=43179
+  ->  Sort  (cost=65321.64..65322.01 rows=148 width=14) (actual time=111.341..116.037 rows=16 loops=1)
+        Sort Key: (count(*)) DESC, region
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=13062 read=43179
+        ->  Finalize GroupAggregate  (cost=65280.21..65317.70 rows=148 width=14) (actual time=111.310..116.025 rows=16 loops=1)
+              Group Key: region
+              Buffers: shared hit=13062 read=43179
+              ->  Gather Merge  (cost=65280.21..65314.74 rows=296 width=14) (actual time=111.299..116.006 rows=43 loops=1)
+                    Workers Planned: 2
+                    Workers Launched: 2
+                    Buffers: shared hit=13062 read=43179
+                    ->  Sort  (cost=64280.18..64280.55 rows=148 width=14) (actual time=108.258..108.260 rows=14 loops=3)
+                          Sort Key: region
+                          Sort Method: quicksort  Memory: 25kB
+                          Buffers: shared hit=13062 read=43179
+                          Worker 0:  Sort Method: quicksort  Memory: 25kB
+                          Worker 1:  Sort Method: quicksort  Memory: 25kB
+                          ->  Partial HashAggregate  (cost=64273.37..64274.85 rows=148 width=14) (actual time=108.213..108.217 rows=14 loops=3)
+                                Group Key: region
+                                Batches: 1  Memory Usage: 40kB
+                                Buffers: shared hit=13046 read=43179
+                                Worker 0:  Batches: 1  Memory Usage: 40kB
+                                Worker 1:  Batches: 1  Memory Usage: 40kB
+                                ->  Parallel Seq Scan on dim_earthquake d  (cost=0.00..63889.04 rows=76865 width=6) (actual time=3.635..98.635 rows=60714 loops=3)
+                                      Filter: (is_current AND (status = 'automatic'::text))
+                                      Rows Removed by Filter: 429778
+                                      Buffers: shared hit=13046 read=43179
+Planning Time: 0.105 ms
+Execution Time: 116.089 ms

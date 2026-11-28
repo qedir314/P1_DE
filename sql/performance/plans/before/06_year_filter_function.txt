@@ -1,0 +1,22 @@
+Finalize GroupAggregate  (cost=43021.31..43965.17 rows=7358 width=12) (actual time=177.023..181.723 rows=12 loops=1)
+  Group Key: ((EXTRACT(month FROM (event_time AT TIME ZONE 'UTC'::text)))::integer)
+  Buffers: shared hit=5457 read=25746
+  ->  Gather Merge  (cost=43021.31..43805.75 rows=6132 width=12) (actual time=176.324..181.686 rows=36 loops=1)
+        Workers Planned: 2
+        Workers Launched: 2
+        Buffers: shared hit=5457 read=25746
+        ->  Partial GroupAggregate  (cost=42021.29..42097.94 rows=3066 width=12) (actual time=156.044..161.155 rows=12 loops=3)
+              Group Key: ((EXTRACT(month FROM (event_time AT TIME ZONE 'UTC'::text)))::integer)
+              Buffers: shared hit=5457 read=25746
+              ->  Sort  (cost=42021.29..42028.95 rows=3066 width=4) (actual time=155.578..157.871 rows=51947 loops=3)
+                    Sort Key: ((EXTRACT(month FROM (event_time AT TIME ZONE 'UTC'::text)))::integer)
+                    Sort Method: quicksort  Memory: 1537kB
+                    Buffers: shared hit=5457 read=25746
+                    Worker 0:  Sort Method: quicksort  Memory: 1537kB
+                    Worker 1:  Sort Method: quicksort  Memory: 1537kB
+                    ->  Parallel Seq Scan on fact_earthquake f  (cost=0.00..41843.73 rows=3066 width=4) (actual time=6.869..151.331 rows=51947 loops=3)
+                          Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          Rows Removed by Filter: 438543
+                          Buffers: shared hit=5345 read=25746
+Planning Time: 0.139 ms
+Execution Time: 181.759 ms
