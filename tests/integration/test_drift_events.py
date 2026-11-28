@@ -113,6 +113,18 @@ def test_missing_time_fails_with_field_name_and_keeps_the_row(db_conn) -> None:
     assert drift_rows(db_conn) == [("field_missing", "properties.time", "number", None)]
 
 
+def test_error_count_ignores_non_object_entries(db_conn) -> None:
+    page = make_page()
+    for feature in page["features"]:
+        del feature["properties"]["time"]
+    page["features"].append("junk")
+
+    with pytest.raises(SchemaDriftError) as raised:
+        check_page(db_conn, uuid4(), page)
+
+    assert "in all 10 records of the page" in str(raised.value)
+
+
 def test_warning_findings_do_not_raise(db_conn) -> None:
     page = make_page(version="2.9.0")
     page["features"][0]["properties"]["foo"] = "bar"
@@ -133,6 +145,8 @@ def test_blocking_page_is_not_stored_in_bronze(db_conn) -> None:
 
     def fetch_page(start, end, limit, offset, updated_after):
         offsets.append(offset)
+        if offset != 1:
+            return {"features": [], "metadata": {"api": "2.8.4"}}
         return {"features": page["features"], "metadata": {"api": "2.8.4"}}
 
     run_id = uuid4()
