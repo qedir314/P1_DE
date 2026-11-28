@@ -1,8 +1,10 @@
-"""Load gold.fact_earthquake from silver: one row per earthquake event.
+"""Load gold from silver: the gold step of a pipeline run.
 
-The fact row of an event is inserted once and updated when the event changes, with all five
-dimension keys looked up in the same statement. The statement is set-based and reads silver in the
-database; no rows travel through Python.
+load_gold takes the silver rows that changed since the previous gold load (loaded_at above the
+watermark gold_last_silver_loaded_at) and, in one transaction, loads the Type 1 dimensions, applies
+the SCD2 changes to dim_earthquake, upserts fact_earthquake (one row per earthquake event) and moves
+the watermark. Every statement is set-based and reads silver in the database; no rows travel
+through Python.
 """
 
 import logging
@@ -11,9 +13,12 @@ from uuid import UUID
 
 import psycopg
 
-from quake_pipeline.gold.dims import UNKNOWN_MAG_TYPE
+from quake_pipeline.gold.dims import UNKNOWN_MAG_TYPE, load_type1_dims
+from quake_pipeline.gold.scd2 import load_dim_earthquake
 
 logger = logging.getLogger(__name__)
+
+WATERMARK_NAME = "gold_last_silver_loaded_at"
 
 # The LEFT JOINs make a missing dimension row fail the load (the key columns are NOT NULL) instead
 # of silently dropping the event, as an inner join would. The WHERE of DO UPDATE leaves a row whose
@@ -78,3 +83,63 @@ def upsert_facts(
     rows = conn.execute(_UPSERT_FACTS, params).rowcount
     logger.debug("fact_earthquake: %s rows inserted or changed", rows)
     return rows
+
+
+def _read_watermark(conn: psycopg.Connection) -> datetime | None:
+    """Return the loaded_at of the newest silver row the previous gold load processed."""
+    row = conn.execute(
+        "SELECT value FROM ops.watermarks WHERE name = %s", (WATERMARK_NAME,)
+    ).fetchone()
+    return None if row is None else datetime.fromisoformat(row[0])
+
+
+def _max_silver_loaded_at(
+    conn: psycopg.Connection, loaded_after: datetime | None
+) -> datetime | None:
+    """Return the largest loaded_at of the silver rows in scope, or None when there are none."""
+    return conn.execute(
+        """
+        SELECT max(s.loaded_at)
+        FROM silver.earthquakes AS s
+        WHERE %(loaded_after)s::timestamptz IS NULL OR s.loaded_at > %(loaded_after)s
+        """,
+        {"loaded_after": loaded_after},
+    ).fetchone()[0]
+
+
+def _write_watermark(conn: psycopg.Connection, value: datetime) -> None:
+    """Store the new gold watermark; the caller's transaction commits it with the data."""
+    conn.execute(
+        """
+        INSERT INTO ops.watermarks (name, value, updated_at)
+        VALUES (%s, %s, now())
+        ON CONFLICT (name) DO UPDATE
+        SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at
+        """,
+        (WATERMARK_NAME, value.isoformat()),
+    )
+
+
+def load_gold(conn: psycopg.Connection, run_id: UUID) -> dict[str, int]:
+    """Load the changed silver rows into gold in one transaction; return the run metrics."""
+    with conn.transaction():
+        loaded_after = _read_watermark(conn)
+        new_watermark = _max_silver_loaded_at(conn, loaded_after)
+        if new_watermark is None:
+            logger.info("Gold load found no silver rows after %s", loaded_after)
+            return {"rows_gold": 0, "scd2_versions_opened": 0}
+
+        dims = load_type1_dims(conn, loaded_after)
+        versions = load_dim_earthquake(conn, run_id, loaded_after)
+        rows = upsert_facts(conn, run_id, loaded_after)
+        _write_watermark(conn, new_watermark)
+
+    logger.info(
+        "Gold load: type 1 dimensions %s, %s SCD2 versions opened, %s fact rows; watermark %s -> %s",
+        dims,
+        versions,
+        rows,
+        loaded_after,
+        new_watermark,
+    )
+    return {"rows_gold": rows, "scd2_versions_opened": versions}
