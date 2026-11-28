@@ -206,3 +206,18 @@ def test_backfill_of_loaded_range_changes_nothing(db_conn, mock_usgs):
     assert again["rows_fetched"] > 0
     assert (again["rows_bronze"], again["rows_silver"], again["rows_gold"]) == (0, 0, 0)
     assert table_checksums(db_conn, business_only=False) == before
+
+
+def test_backfill_a_then_b_equals_backfill_a_plus_b(db_conn, mock_usgs):
+    run_pipeline(db_conn, "backfill", RANGE_START, RANGE_SPLIT)
+    assert 0 < count_rows(db_conn, "bronze.earthquakes_raw") < FIXTURE_TOTAL
+    run_pipeline(db_conn, "backfill", RANGE_SPLIT, RANGE_END)
+    _assert_loaded(db_conn)
+    a_then_b = table_checksums(db_conn)
+
+    reset_pipeline_tables(db_conn)
+    run_pipeline(db_conn, "backfill", RANGE_START, RANGE_END)
+    _assert_loaded(db_conn)
+
+    # Other chunks, run ids and gold loads, but the same business data in every table.
+    assert table_checksums(db_conn) == a_then_b
