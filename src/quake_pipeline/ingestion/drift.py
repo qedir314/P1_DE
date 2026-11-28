@@ -200,18 +200,17 @@ def check_page(conn: psycopg.Connection, run_id: UUID, page: dict) -> list[Drift
         inserted = record_findings(conn, run_id, findings)
     if inserted:
         pairs = ", ".join(f"{finding.kind}:{finding.field}" for finding in findings)
-        logger.warning("Recorded %s new drift findings for this page: %s", inserted, pairs)
+        logger.warning("Recorded %s new drift findings; page findings: %s", inserted, pairs)
 
     blocking = [finding for finding in findings if finding.blocking]
     if blocking:
+        records = sum(1 for feature in features if isinstance(feature, dict))
         details = ", ".join(
             f"{finding.field} is {'missing' if finding.kind == KIND_FIELD_MISSING else 'retyped'}"
             for finding in blocking
         )
-        logger.error(
-            "API response changed: %s in all %s records of the page", details, len(features)
-        )
+        logger.error("API response changed: %s in all %s records of the page", details, records)
         raise SchemaDriftError(
-            f"API response changed: {details} in all {len(features)} records of the page"
+            f"API response changed: {details} in all {records} records of the page"
         )
     return findings
