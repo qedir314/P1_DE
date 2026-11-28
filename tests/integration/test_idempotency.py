@@ -172,3 +172,37 @@ def test_business_checksum_ignores_technical_columns(db_conn):
     bronze = "bronze.earthquakes_raw"
     assert table_checksums(db_conn)[bronze] == business_before[bronze]
     assert table_checksums(db_conn, business_only=False)[bronze] != whole_before[bronze]
+
+
+def _assert_loaded(conn: psycopg.Connection) -> None:
+    """Guard against comparing empty tables, whose checksums would always be equal."""
+    assert count_rows(conn, "bronze.earthquakes_raw") > 0
+    assert count_rows(conn, "silver.earthquakes") > 0
+    assert count_rows(conn, "gold.fact_earthquake") == count_rows(conn, "silver.earthquakes")
+
+
+def test_full_run_twice_gives_identical_checksums(db_conn, mock_usgs):
+    run_pipeline(db_conn, "backfill", RANGE_START, RANGE_END)
+    _assert_loaded(db_conn)
+    assert count_rows(db_conn, "bronze.earthquakes_raw") == FIXTURE_TOTAL
+    before = table_checksums(db_conn, business_only=False)
+
+    second = run_pipeline(db_conn, "backfill", RANGE_START, RANGE_END)
+
+    assert table_checksums(db_conn, business_only=False) == before
+    written = ("rows_bronze", "rows_silver", "rows_gold", "scd2_versions_opened")
+    assert {name: second[name] for name in written} == dict.fromkeys(written, 0)
+
+
+def test_backfill_of_loaded_range_changes_nothing(db_conn, mock_usgs):
+    run_pipeline(db_conn, "backfill", RANGE_START, RANGE_END)
+    _assert_loaded(db_conn)
+    before = table_checksums(db_conn, business_only=False)
+
+    # Without checkpoints the backfill really asks the API again instead of skipping done chunks.
+    db_conn.execute("DELETE FROM ops.ingestion_checkpoints")
+    again = run_pipeline(db_conn, "backfill", RANGE_START, RANGE_SPLIT)
+
+    assert again["rows_fetched"] > 0
+    assert (again["rows_bronze"], again["rows_silver"], again["rows_gold"]) == (0, 0, 0)
+    assert table_checksums(db_conn, business_only=False) == before
