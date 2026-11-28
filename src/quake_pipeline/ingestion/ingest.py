@@ -20,6 +20,7 @@ from quake_pipeline.ingestion.checkpoints import (
 )
 from quake_pipeline.ingestion.chunks import split_into_chunks
 from quake_pipeline.ingestion.client import MAX_PAGE_SIZE, UsgsClient
+from quake_pipeline.ingestion.drift import check_page
 from quake_pipeline.ingestion.hashing import payload_hash
 
 logger = logging.getLogger(__name__)
@@ -85,6 +86,7 @@ def run_backfill(
     fetch_page: Callable[..., dict[str, Any]],
     page_size: int,
     chunk_days: int,
+    on_page: Callable[[dict], None] | None = None,
 ) -> dict[str, int]:
     """Walk the window's chunks, storing every page and its checkpoint together."""
     _check_page_size(page_size)
@@ -113,6 +115,8 @@ def run_backfill(
             )
         while True:
             page = fetch_page(checkpoint.chunk_start, checkpoint.chunk_end, page_size, offset, None)
+            if on_page is not None:
+                on_page(page)
             features = page["features"]
             with conn.transaction():
                 inserted = store_page(conn, features, run_id)
@@ -170,6 +174,7 @@ def run_incremental(
     window_end: datetime,
     fetch_page: Callable[..., dict[str, Any]],
     page_size: int,
+    on_page: Callable[[dict], None] | None = None,
 ) -> dict[str, int]:
     """Fetch everything revised since the watermark and store it page by page."""
     _check_page_size(page_size)
@@ -181,6 +186,8 @@ def run_incremental(
     offset = 1
     while True:
         page = fetch_page(window_start, window_end, page_size, offset, updated_after)
+        if on_page is not None:
+            on_page(page)
         features = page["features"]
         last_page = len(features) < page_size
         with conn.transaction():
@@ -212,6 +219,10 @@ def ingest(
     if mode not in ("incremental", "backfill"):
         raise ValueError(f"Unknown ingest mode {mode!r}")
     settings = get_settings()
+
+    def on_page(page: dict) -> None:
+        check_page(conn, run_id, page)
+
     with UsgsClient.from_settings(settings) as client:
         if mode == "backfill":
             return run_backfill(
@@ -222,6 +233,7 @@ def ingest(
                 client.fetch_page,
                 settings.usgs_page_size,
                 settings.usgs_chunk_days,
+                on_page=on_page,
             )
         return run_incremental(
             conn,
@@ -230,4 +242,5 @@ def ingest(
             window_end,
             client.fetch_page,
             settings.usgs_page_size,
+            on_page=on_page,
         )
