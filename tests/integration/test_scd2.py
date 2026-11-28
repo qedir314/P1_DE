@@ -192,3 +192,34 @@ def test_same_timestamp_with_different_attributes_is_skipped(
     assert opened == 0
     assert _versions(db_conn, "event-1") == before
     assert "not newer than the current version" in caplog.text
+
+
+def test_untracked_change_opens_no_version(db_conn: psycopg.Connection) -> None:
+    _put_silver_row(db_conn, "event-1", source_updated_at=T1, magnitude=2.0)
+    load_dim_earthquake(db_conn, uuid4())
+
+    _put_silver_row(db_conn, "event-1", source_updated_at=T2, magnitude=3.5)
+    opened = load_dim_earthquake(db_conn, uuid4())
+
+    assert opened == 0
+    [version] = _versions(db_conn, "event-1")
+    assert version["valid_from"] == T1
+
+
+def test_url_is_overwritten_on_all_versions(db_conn: psycopg.Connection) -> None:
+    _put_silver_row(db_conn, "event-1", source_updated_at=T1, url="https://a.test")
+    load_dim_earthquake(db_conn, uuid4())
+    _put_silver_row(
+        db_conn, "event-1", source_updated_at=T2, status="reviewed", url="https://a.test"
+    )
+    load_dim_earthquake(db_conn, uuid4())
+
+    _put_silver_row(
+        db_conn, "event-1", source_updated_at=T3, status="reviewed", url="https://b.test"
+    )
+    opened = load_dim_earthquake(db_conn, uuid4())
+
+    assert opened == 0
+    versions = _versions(db_conn, "event-1")
+    assert len(versions) == 2
+    assert [v["url"] for v in versions] == ["https://b.test", "https://b.test"]

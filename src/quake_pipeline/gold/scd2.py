@@ -65,6 +65,18 @@ _OPEN_NEW_VERSIONS = sql.SQL("""
 """).format(hash=TRACKED_HASH_SQL)
 
 
+# url is Type 1 inside this Type 2 dimension: a corrected link is not history, so every version of
+# the event gets the new value and no version is opened.
+_OVERWRITE_URL = """
+    UPDATE gold.dim_earthquake AS d
+    SET url = s.url
+    FROM silver.earthquakes AS s
+    WHERE d.event_id = s.event_id
+      AND (%(loaded_after)s::timestamptz IS NULL OR s.loaded_at > %(loaded_after)s)
+      AND d.url IS DISTINCT FROM s.url
+"""
+
+
 def _count_late_versions(conn: psycopg.Connection, loaded_after: datetime | None) -> int:
     """Count changed silver rows that are not newer than the current version."""
     return conn.execute(_COUNT_LATE_VERSIONS, {"loaded_after": loaded_after}).fetchone()[0]
@@ -83,6 +95,11 @@ def _open_new_versions(
     return conn.execute(_OPEN_NEW_VERSIONS, params).rowcount
 
 
+def _overwrite_url(conn: psycopg.Connection, loaded_after: datetime | None) -> int:
+    """Copy a changed url onto every version of the event."""
+    return conn.execute(_OVERWRITE_URL, {"loaded_after": loaded_after}).rowcount
+
+
 def load_dim_earthquake(
     conn: psycopg.Connection, run_id: UUID, loaded_after: datetime | None = None
 ) -> int:
@@ -96,5 +113,11 @@ def load_dim_earthquake(
             )
         closed = _close_changed_versions(conn, loaded_after)
         opened = _open_new_versions(conn, run_id, loaded_after)
-    logger.info("dim_earthquake: %s versions closed, %s versions opened", closed, opened)
+        urls = _overwrite_url(conn, loaded_after)
+    logger.info(
+        "dim_earthquake: %s versions closed, %s versions opened, %s urls overwritten",
+        closed,
+        opened,
+        urls,
+    )
     return opened
