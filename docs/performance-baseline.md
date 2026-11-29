@@ -19,6 +19,11 @@ migration exists. The performance report (M2-11) measures the same queries the s
   the `Execution Time` line of the plan, the reported value is the median of the five, and the
   saved plan is the plan of the median run. Every run is a read-only transaction.
 - No planner setting was changed for the measurement.
+- Query 02 was measured again on 2026-11-29, with the same command and method, after a review of
+  this baseline: 27 events tie at magnitude 6.00 at its cutoff and only 20 of them fit into the
+  100 rows, so `f.event_id` was added as a tie-breaker to its `ORDER BY`. Without it a different
+  plan after an optimization could return other events. Its row, its plan and its spread below
+  come from that re-measurement; the other five queries did not change.
 
 ```bash
 docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "VACUUM (ANALYZE, PARALLEL 0) bronze.earthquakes_raw, silver.earthquakes, gold.dim_earthquake, gold.fact_earthquake"'
@@ -67,7 +72,7 @@ Existing indexes on the tables these queries read:
 | query | question | median ms | min ms | max ms | SQL | plan |
 | --- | --- | ---: | ---: | ---: | --- | --- |
 | 01 | events and average magnitude per day of July 2019 | 96.966 | 92.480 | 107.257 | [sql](../sql/performance/01_fact_date_range.sql) | [plan](../sql/performance/plans/before/01_fact_date_range.txt) |
-| 02 | 100 strongest magnitude 4+ events in Indonesia | 157.726 | 140.408 | 164.910 | [sql](../sql/performance/02_region_magnitude.sql) | [plan](../sql/performance/plans/before/02_region_magnitude.txt) |
+| 02 | 100 strongest magnitude 4+ events in Indonesia | 153.054 | 143.986 | 156.025 | [sql](../sql/performance/02_region_magnitude.sql) | [plan](../sql/performance/plans/before/02_region_magnitude.txt) |
 | 03 | top 20 regions by current automatic events | 116.089 | 111.235 | 140.337 | [sql](../sql/performance/03_current_unreviewed.sql) | [plan](../sql/performance/plans/before/03_current_unreviewed.txt) |
 | 04 | status of 2024 events as known at 2025-01-01 | 302.651 | 284.330 | 314.516 | [sql](../sql/performance/04_point_in_time.sql) | [plan](../sql/performance/plans/before/04_point_in_time.txt) |
 | 05 | quarry blasts in bronze (JSONB containment) | 357.052 | 354.085 | 770.160 | [sql](../sql/performance/05_bronze_jsonb_filter.sql) | [plan](../sql/performance/plans/before/05_bronze_jsonb_filter.txt) |
@@ -79,12 +84,13 @@ All six plans read the whole table that dominates their time with a parallel seq
 ### Spread between runs
 
 The benchmark was run three times in a row, a few seconds apart, with the same data and settings.
-The committed plans are from run 2. The medians:
+The committed plans are from run 2. For query 02 the three runs are those of its re-measurement
+with the tie-breaker, run the same way. The medians:
 
 | query | run 1 | run 2 (committed) | run 3 |
 | --- | ---: | ---: | ---: |
 | 01 | 55.787 | 96.966 | 70.495 |
-| 02 | 94.207 | 157.726 | 129.388 |
+| 02 | 153.736 | 153.054 | 149.593 |
 | 03 | 126.828 | 116.089 | 83.972 |
 | 04 | 303.939 | 302.651 | 217.836 |
 | 05 | 333.937 | 357.052 | 371.774 |
@@ -114,14 +120,16 @@ read.
 ### 02 · Region and magnitude
 
 `Parallel Seq Scan on fact_earthquake f` with the filter `magnitude >= 4.0` keeps 46,229 rows per
-process (about 139,000 in total) and removes 444,261 per process, reading all 31,091 pages (3,905
-hit, 27,186 read). Each process then sorts its rows by `magnitude DESC` (quicksort, about 4 MB).
-`Gather Merge` hands the rows over in magnitude order to a `Nested Loop`, which looks each one up
-with `Index Scan using dim_earthquake_pkey` and keeps it only if `region = 'Indonesia'`: 1,082
-lookups (`loops=1082`, 4,328 buffer hits) give the 100 rows. The scan ends at about 118 ms and the
-sort at about 141 ms of the 157.726 ms. M2-11 could add an index on
-`gold.fact_earthquake (magnitude DESC)`, so the rows come out in order and the `Limit` stops
-after about a thousand of them instead of scanning and sorting the whole table.
+process (about 139,000 in total) and removes 444,261 per process, reading all 31,091 pages (2,370
+hit, 28,721 read). Each process then sorts its rows by `magnitude DESC, event_id` (quicksort,
+about 4.4 MB); rows with the same magnitude are also compared by the text `event_id`.
+`Gather Merge` hands the rows over in that order to a `Nested Loop`, which looks each one up
+with `Index Scan using dim_earthquake_pkey` and keeps it only if `region = 'Indonesia'`: 1,132
+lookups (`loops=1132`, 4,528 buffer hits) give the 100 rows. In this plan the scan ends at about
+50 ms and the sort at about 140 ms of the 153.054 ms, so the sort takes most of the time. M2-11
+could add an index on `gold.fact_earthquake (magnitude DESC, event_id)`, in the same order as the
+`ORDER BY`, so the rows come out already sorted and the `Limit` stops after about a thousand of
+them instead of scanning and sorting the whole table.
 
 ### 03 · Current automatic versions
 

@@ -9,11 +9,13 @@
 | query | median ms | min ms | max ms |
 | --- | ---: | ---: | ---: |
 | 01_fact_date_range | 96.966 | 92.480 | 107.257 |
-| 02_region_magnitude | 157.726 | 140.408 | 164.910 |
+| 02_region_magnitude | 153.054 | 143.986 | 156.025 |
 | 03_current_unreviewed | 116.089 | 111.235 | 140.337 |
 | 04_point_in_time | 302.651 | 284.330 | 314.516 |
 | 05_bronze_jsonb_filter | 357.052 | 354.085 | 770.160 |
 | 06_year_filter_function | 181.759 | 172.277 | 188.103 |
+
+Query 02 was measured again on 2026-11-29 at 15:41 UTC, with the same command and method, after `f.event_id` was added as a tie-breaker to its ORDER BY; its row and its plan come from that run, the other five rows from the run above.
 
 ## Settings
 
