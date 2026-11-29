@@ -18,6 +18,7 @@ from psycopg import sql
 from mock_api.server import MockServer
 from quake_pipeline.config import get_settings
 from quake_pipeline.gold.facts import load_gold
+from quake_pipeline.ingestion.ingest import WATERMARK_NAME as INCREMENTAL_WATERMARK
 from quake_pipeline.ingestion.ingest import ingest
 from quake_pipeline.silver.transform import build_silver
 
@@ -34,6 +35,9 @@ FLOOR = datetime(2018, 1, 1, tzinfo=UTC)
 # The valid fixture was last updated on 5 January and the revised one on 7 and 8 January.
 BEFORE_REVISIONS = datetime(2025, 1, 6, 12, 0, tzinfo=UTC)
 AFTER_REVISIONS = datetime(2025, 2, 1, tzinfo=UTC)
+# Fixed incremental end dates more than 30 days after the last fixture update, so even the first
+# run's 30-day look-back finds nothing new, and each run's watermark is a known value.
+QUIET_RUN_ENDS = (datetime(2025, 3, 1, tzinfo=UTC), datetime(2025, 3, 2, tzinfo=UTC))
 
 VALID_FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "usgs_valid.json"
 FIXTURE_TOTAL = len(json.loads(VALID_FIXTURE.read_text(encoding="utf-8"))["features"])
@@ -226,18 +230,27 @@ def test_backfill_a_then_b_equals_backfill_a_plus_b(db_conn, mock_usgs):
     assert table_checksums(db_conn) == a_then_b
 
 
+def _incremental_watermark(conn: psycopg.Connection) -> datetime | None:
+    """Return the watermark the incremental ingest wrote, or None when there is none."""
+    row = conn.execute(
+        "SELECT value FROM ops.watermarks WHERE name = %s", [INCREMENTAL_WATERMARK]
+    ).fetchone()
+    return datetime.fromisoformat(row[0]) if row else None
+
+
 def test_incremental_without_new_data_changes_nothing(db_conn, mock_usgs):
     run_pipeline(db_conn, "backfill", RANGE_START, RANGE_END)
     _assert_loaded(db_conn)
     before = table_checksums(db_conn, business_only=False)
+    assert _incremental_watermark(db_conn) is None
 
     # The first run has no watermark and looks back 30 days; the second starts from the
-    # watermark the first one wrote. The fixture was last updated in January 2025.
-    for _ in range(2):
-        metrics = run_pipeline(db_conn, "incremental", FLOOR, datetime.now(UTC))
+    # watermark the first one wrote. Each run must store its own window end as the watermark.
+    for window_end in QUIET_RUN_ENDS:
+        metrics = run_pipeline(db_conn, "incremental", FLOOR, window_end)
         assert (metrics["rows_bronze"], metrics["rows_silver"], metrics["rows_gold"]) == (0, 0, 0)
         assert table_checksums(db_conn, business_only=False) == before
-        assert count_rows(db_conn, "ops.watermarks") > 0
+        assert _incremental_watermark(db_conn) == window_end
 
 
 def test_revised_events_are_applied_once(db_conn, mock_usgs):
@@ -249,11 +262,13 @@ def test_revised_events_are_applied_once(db_conn, mock_usgs):
     # An incremental run that ends before the revisions changes nothing but sets the watermark.
     run_pipeline(db_conn, "incremental", FLOOR, BEFORE_REVISIONS)
     assert table_checksums(db_conn, business_only=False) == loaded
+    assert _incremental_watermark(db_conn) == BEFORE_REVISIONS
 
     mock_usgs.configure({"dataset": "revised"})
     revised = run_pipeline(db_conn, "incremental", FLOOR, AFTER_REVISIONS)
 
     assert revised["rows_bronze"] > 0
+    assert _incremental_watermark(db_conn) == AFTER_REVISIONS
     assert count_rows(db_conn, "gold.dim_earthquake") > versions_before
     current, events = db_conn.execute(
         "SELECT count(*) FILTER (WHERE is_current), count(DISTINCT event_id)"
