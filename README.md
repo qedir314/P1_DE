@@ -597,3 +597,117 @@ events from anywhere.
  ld           |     87 |       87 |                   0 |             0 |              0 |
  mb           |  21863 |    21863 |                   0 |             0 |              0 |
 ```
+
+## Data model
+
+The database has four schemas, `ops`, `bronze`, `silver` and `gold`, created by the numbered SQL
+files in [`migrations/`](migrations/) (`python -m quake_pipeline migrate` applies the missing ones).
+Data flows from `bronze.earthquakes_raw` to `silver.earthquakes`, with rejected records in
+`silver.quarantine`, and on to the gold star schema; `ops` holds the run history, checkpoints,
+watermarks and drift findings. The column lists are in [`docs/contract.md`](docs/contract.md)
+section 7 and in the migration files.
+
+| Layer | Tables | One row is | Written by | Changed how |
+| --- | --- | --- | --- | --- |
+| bronze | `bronze.earthquakes_raw` | one distinct version of a USGS feature as received, the whole feature unchanged in `payload` (JSONB) | `ingest` in [`ingestion/ingest.py`](src/quake_pipeline/ingestion/ingest.py) | insert only, never updated or deleted; a row whose `payload_hash` is already stored is skipped |
+| silver | `silver.earthquakes` | one event: its latest valid version, typed and cleaned | `build_silver` in [`silver/transform.py`](src/quake_pipeline/silver/transform.py) | inserted, or updated when a newer, different version arrives |
+| silver | `silver.quarantine` | one failed rule of one bronze record, with the rule code and the reason | `build_silver` | insert only; kept when a run fails |
+| gold | `gold.fact_earthquake` and five dimensions | see "Star schema" below | `load_gold` in [`gold/facts.py`](src/quake_pipeline/gold/facts.py) | Type 1 dimensions get new values, `gold.dim_earthquake` opens versions (SCD Type 2), the fact is upserted |
+
+`silver.earthquakes_stage` is the working table of a silver build: it is emptied at the start of
+each build, filled with the validated rows, and published into `silver.earthquakes` only after the
+quality gate has passed.
+
+### Star schema
+
+**One row of `gold.fact_earthquake` is one earthquake event.**
+
+```mermaid
+erDiagram
+    dim_date ||--o{ fact_earthquake : "date_key"
+    dim_network ||--o{ fact_earthquake : "network_key"
+    dim_magnitude_type ||--o{ fact_earthquake : "mag_type_key"
+    dim_event_type ||--o{ fact_earthquake : "event_type_key"
+    dim_earthquake ||--o| fact_earthquake : "earthquake_key, current version"
+
+    fact_earthquake {
+        text event_id PK "degenerate dimension"
+        bigint earthquake_key FK
+        int date_key FK
+        int network_key FK
+        int mag_type_key FK
+        int event_type_key FK
+    }
+    dim_earthquake {
+        bigint earthquake_key PK
+        text event_id UK
+        timestamptz valid_from UK
+        timestamptz valid_to
+        boolean is_current
+    }
+    dim_date {
+        int date_key PK
+        date full_date UK
+    }
+    dim_network {
+        int network_key PK
+        text network_code UK
+    }
+    dim_magnitude_type {
+        int mag_type_key PK
+        text mag_type UK
+    }
+    dim_event_type {
+        int event_type_key PK
+        text event_type UK
+    }
+```
+
+The full column list is in [`docs/er-diagram.md`](docs/er-diagram.md).
+
+| Dimension | Type | Natural key | What it holds |
+| --- | --- | --- | --- |
+| `gold.dim_date` | static | `full_date` (`date_key` is `yyyymmdd`) | one row per day from 2000-01-01 to 2035-12-31, filled once by migration 006 |
+| `gold.dim_network` | Type 1 | `network_code` | one row per USGS network |
+| `gold.dim_magnitude_type` | Type 1 | `mag_type` | one row per magnitude type, plus the row `unknown` (`UNKNOWN_MAG_TYPE` in [`gold/dims.py`](src/quake_pipeline/gold/dims.py)) for an event without a magnitude type |
+| `gold.dim_event_type` | Type 1 | `event_type` | one row per event type, for example `earthquake` or `quarry blast` |
+| `gold.dim_earthquake` | SCD Type 2 | `event_id` with `valid_from` | one row per version of an event's descriptive attributes (see "SCD Type 2") |
+
+`event_id` stays in the fact as a degenerate dimension: the USGS id, with no table of its own.
+`date_key` comes from the UTC date of `event_time`, so the day of an event never depends on the
+session time zone. The measures are `magnitude`, `depth_km`, `latitude`, `longitude`,
+`significance`, `felt_reports`, `station_count`, `cdi`, `mmi`, `azimuthal_gap` and `rms`, next to
+`event_time` and `source_updated_at`.
+
+### Row counts
+
+The queries in this and the following sections are plain SQL. Pipe one into `psql` in the database
+container; a here-document avoids quoting problems in Git Bash:
+
+```bash
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+SELECT count(*) FROM gold.fact_earthquake;
+SQL
+```
+
+```sql
+SELECT (SELECT count(*) FROM bronze.earthquakes_raw) AS bronze,
+       (SELECT count(*) FROM silver.earthquakes) AS silver,
+       (SELECT count(*) FROM silver.quarantine) AS quarantine,
+       (SELECT count(*) FROM gold.dim_earthquake) AS dim_earthquake,
+       (SELECT count(*) FROM gold.fact_earthquake) AS fact;
+```
+
+On the full dataset (the backfill of 2018-01-01 to 2026-11-27 plus two incremental runs), on
+2026-11-29 at 17:23 UTC:
+
+```text
+ bronze  | silver  | quarantine | dim_earthquake |  fact
+---------+---------+------------+----------------+---------
+ 1471580 | 1471469 |         91 |        1471476 | 1471469
+(1 row)
+```
+
+Bronze has more rows than silver because it keeps every version it received and the 91
+quarantined records; `dim_earthquake` has 7 rows more than the fact because 7 events have a second
+version. Timestamps, keys and counts in the samples of these sections differ from run to run.
