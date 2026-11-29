@@ -830,9 +830,12 @@ WHERE event_id = 'ci41580808'
 
 ## Idempotency
 
-Running the same command twice leaves every data table with the same rows (contract section 6,
-rule 1). Each table has a unique key and a rule for what happens when a row with that key arrives
-again:
+Running the same command twice leaves the stored data with the same rows (contract section 6,
+rule 1): bronze, silver, quarantine, the four gold dimensions a run writes and the fact. The tests
+compare exactly these tables (see "Evidence"). Working tables and progress markers are not part of that promise: a
+repeated run empties and refills `silver.earthquakes_stage`, and an incremental run without new
+data still moves `incremental_updated_after` to its window end. Each table has a unique key and a
+rule for what happens when a row with that key arrives again:
 
 | Table | Unique key | Rule on conflict | Where in the code |
 | --- | --- | --- | --- |
@@ -854,9 +857,12 @@ table and moves them with one `INSERT ... ON CONFLICT`. It does not commit; the 
 transaction decides.
 
 Because a guard skips identical rows, a no-op changes neither `loaded_at` nor `run_id` of a stored
-row. In the run metrics, `rows_gold` counts fact rows inserted or really changed: a revision that
-only corrects `url` reports `rows_gold` 0, next to `scd2_versions_opened`, the number of versions
-opened in `gold.dim_earthquake`.
+row. In the run metrics, `rows_gold` counts fact rows inserted or changed, and
+`scd2_versions_opened` the versions opened in `gold.dim_earthquake`. The fact stores
+`source_updated_at`, and USGS moves that time forward with every revision, so every revision that
+reaches gold changes its fact row, even one that only corrects `url`: that load reports
+`rows_gold` 1 and `scd2_versions_opened` 0, because `url` is not tracked. A load without new silver
+rows reports `rows_gold` 0.
 
 ### Watermarks and transactions
 
@@ -891,6 +897,11 @@ TRUNCATE gold.fact_earthquake, gold.fact_event_time, gold.dim_earthquake,
          gold.dim_network, gold.dim_magnitude_type, gold.dim_event_type;
 DELETE FROM ops.watermarks WHERE name = 'gold_last_silver_loaded_at';
 ```
+
+**A rebuild loses the SCD Type 2 history.** Silver holds only the newest version of each event, so
+afterwards `gold.dim_earthquake` has one version per event, valid from its current
+`source_updated_at`; every earlier version is gone, and a point-in-time query for an earlier moment
+finds nothing for those events. Take a `pg_dump` of the database first if the history is needed.
 
 Do not run `ANALYZE` on the emptied tables before that reload: with statistics that say
 `gold.dim_earthquake` is empty, the planner picks a plan for the SCD2 insert that rescans the
@@ -930,7 +941,15 @@ The second run logged `Pipeline run succeeded. Metrics {'rows_fetched': 0, 'rows
 
 The tests in [`tests/integration/test_idempotency.py`](tests/integration/test_idempotency.py) are
 the evidence: a repeated run, a repeated backfill (also with the data really fetched again), a
-split backfill and incremental runs without new data leave the checksum of every table unchanged.
+split backfill and incremental runs without new data leave the checksums unchanged. A checksum is
+the row count and one MD5 over the business columns of `bronze.earthquakes_raw`,
+`silver.earthquakes`, `silver.quarantine`, `gold.dim_network`, `gold.dim_magnitude_type`,
+`gold.dim_event_type`, `gold.dim_earthquake` and `gold.fact_earthquake`, plus the natural values
+the fact's surrogate keys point to. Not compared: run ids, load times and surrogate keys, which
+may differ between two loads of the same data; `gold.dim_date`, which no run writes;
+`gold.fact_event_time`, which `test_partitioned_fact.py` compares with the fact; and the `ops`
+tables and `silver.earthquakes_stage`, which change by design. The incremental test checks
+`incremental_updated_after` separately: each run stores its own window end.
 Each step also has its own tests:
 [`test_bulk_upsert.py`](tests/integration/test_bulk_upsert.py),
 [`test_ingest_bronze.py`](tests/integration/test_ingest_bronze.py),
