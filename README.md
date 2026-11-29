@@ -16,7 +16,8 @@ Docker Compose.
 ## Contents
 
 - [How to run](#how-to-run), with the [architecture](#architecture),
-  [failure and recovery](#failure-and-recovery) and [run history](#run-history)
+  [failure and recovery](#failure-and-recovery), [run history](#run-history) and
+  [demo rehearsal](docs/demo-rehearsal.md)
 - [Ingestion](#ingestion), [quality rules](#quality-rules) and
   [API change detection](#api-change-detection)
 - [Analytics queries](#analytics-queries)
