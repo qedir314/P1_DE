@@ -391,7 +391,7 @@ same rows.
 
 | Column | Type | Notes |
 | --- | --- | --- |
-| `event_id` | `TEXT` | unique; degenerate dimension |
+| `event_id` | `TEXT` | unique per event, enforced by the loader (see below); degenerate dimension |
 | `earthquake_key` | `BIGINT` | FK to the current `dim_earthquake` version |
 | `date_key` | `INT` | FK to `dim_date`, from `event_time` in UTC |
 | `network_key`, `mag_type_key`, `event_type_key` | `INT` | FKs |
@@ -407,6 +407,17 @@ same rows.
 
 When an event is revised, the loader opens a new `dim_earthquake` version, closes the old one, and
 updates the fact row (measures and `earthquake_key`) in the same transaction.
+
+**Partitioning and the uniqueness of `event_id` (M2-11).** The fact is partitioned by the UTC year
+of `event_time` (migration 011). PostgreSQL requires the partition key in every unique constraint,
+so the primary key is `(event_id, event_time)` and the database alone no longer rejects a second
+row for the same `event_id` in another partition. One row per `event_id` is guaranteed by the
+loader instead: `load_gold` is the only writer of the fact, runs under the run lock (one run at a
+time), and deletes an event whose `event_time` was revised before it inserts the new row, in the
+same transaction. `tests/integration/test_partitioned_fact.py` checks it. Nothing else may write to
+the fact; a check for duplicates is
+`SELECT event_id FROM gold.fact_earthquake GROUP BY event_id HAVING count(*) > 1`, which must
+return no row.
 
 **SCD2 choice (M2).** `gold.dim_earthquake` is the SCD Type 2 dimension. The fact has one row per
 earthquake event; the dimension has one row per version of an event, so a revised event has several
