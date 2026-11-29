@@ -5,6 +5,10 @@ watermark gold_last_silver_loaded_at) and, in one transaction, loads the Type 1 
 the SCD2 changes to dim_earthquake, upserts fact_earthquake (one row per earthquake event) and moves
 the watermark. Every statement is set-based and reads silver in the database; no rows travel
 through Python.
+
+fact_earthquake is partitioned by the year of event_time (migration 011), so its primary key is
+(event_id, event_time) and PostgreSQL cannot enforce one row per event_id across partitions. The
+upsert keeps it: an event whose event_time was revised is deleted at its old time first.
 """
 
 import logging
@@ -41,13 +45,12 @@ _UPSERT_FACTS = """
     LEFT JOIN gold.dim_magnitude_type AS mt ON mt.mag_type = COALESCE(s.mag_type, %(unknown)s)
     LEFT JOIN gold.dim_event_type AS et ON et.event_type = s.event_type
     WHERE %(loaded_after)s::timestamptz IS NULL OR s.loaded_at > %(loaded_after)s
-    ON CONFLICT (event_id) DO UPDATE SET
+    ON CONFLICT (event_id, event_time) DO UPDATE SET
         earthquake_key = EXCLUDED.earthquake_key,
         date_key = EXCLUDED.date_key,
         network_key = EXCLUDED.network_key,
         mag_type_key = EXCLUDED.mag_type_key,
         event_type_key = EXCLUDED.event_type_key,
-        event_time = EXCLUDED.event_time,
         latitude = EXCLUDED.latitude,
         longitude = EXCLUDED.longitude,
         depth_km = EXCLUDED.depth_km,
@@ -63,25 +66,40 @@ _UPSERT_FACTS = """
         run_id = EXCLUDED.run_id,
         loaded_at = EXCLUDED.loaded_at
     WHERE (f.earthquake_key, f.date_key, f.network_key, f.mag_type_key, f.event_type_key,
-           f.event_time, f.latitude, f.longitude, f.depth_km, f.magnitude, f.significance,
+           f.latitude, f.longitude, f.depth_km, f.magnitude, f.significance,
            f.felt_reports, f.station_count, f.cdi, f.mmi, f.azimuthal_gap, f.rms,
            f.source_updated_at)
           IS DISTINCT FROM
           (EXCLUDED.earthquake_key, EXCLUDED.date_key, EXCLUDED.network_key,
-           EXCLUDED.mag_type_key, EXCLUDED.event_type_key, EXCLUDED.event_time,
+           EXCLUDED.mag_type_key, EXCLUDED.event_type_key,
            EXCLUDED.latitude, EXCLUDED.longitude, EXCLUDED.depth_km, EXCLUDED.magnitude,
            EXCLUDED.significance, EXCLUDED.felt_reports, EXCLUDED.station_count, EXCLUDED.cdi,
            EXCLUDED.mmi, EXCLUDED.azimuthal_gap, EXCLUDED.rms, EXCLUDED.source_updated_at)
+"""
+
+# An event whose event_time was revised has its old row under another primary key, maybe in
+# another partition. Deleting it first keeps one fact row per event_id; the upsert then inserts
+# the row at its new time.
+_DELETE_MOVED_FACTS = """
+    DELETE FROM gold.fact_earthquake AS f
+    USING silver.earthquakes AS s
+    WHERE f.event_id = s.event_id
+      AND f.event_time <> s.event_time
+      AND (%(loaded_after)s::timestamptz IS NULL OR s.loaded_at > %(loaded_after)s)
 """
 
 
 def upsert_facts(
     conn: psycopg.Connection, run_id: UUID, loaded_after: datetime | None = None
 ) -> int:
-    """Insert or update the fact row of every silver event in scope; return rows changed."""
+    """Insert or update the fact row of every silver event in scope; return rows changed.
+
+    A moved event counts once: its old row is deleted and its new row inserted.
+    """
     params = {"run_id": run_id, "loaded_after": loaded_after, "unknown": UNKNOWN_MAG_TYPE}
+    moved = conn.execute(_DELETE_MOVED_FACTS, params).rowcount
     rows = conn.execute(_UPSERT_FACTS, params).rowcount
-    logger.debug("fact_earthquake: %s rows inserted or changed", rows)
+    logger.debug("fact_earthquake: %s rows inserted or changed, %s moved", rows, moved)
     return rows
 
 
@@ -121,7 +139,11 @@ def _write_watermark(conn: psycopg.Connection, value: datetime) -> None:
 
 
 def load_gold(conn: psycopg.Connection, run_id: UUID) -> dict[str, int]:
-    """Load the changed silver rows into gold in one transaction; return the run metrics."""
+    """Load the changed silver rows into gold in one transaction; return the run metrics.
+
+    Reading the old watermark first and using it for every step is safe because the CLI run lock
+    allows only one run at a time, and in a run silver is published before gold is loaded.
+    """
     with conn.transaction():
         loaded_after = _read_watermark(conn)
         new_watermark = _max_silver_loaded_at(conn, loaded_after)

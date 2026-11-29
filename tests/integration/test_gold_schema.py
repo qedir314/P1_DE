@@ -88,7 +88,15 @@ def _insert_version(conn: psycopg.Connection, valid_from: datetime, is_current: 
 
 
 def test_gold_tables_exist(db_conn: psycopg.Connection) -> None:
-    rows = db_conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'gold'").fetchall()
+    # The yearly partitions of fact_earthquake (migration 011) are parts of one table, not tables.
+    rows = db_conn.execute(
+        """
+        SELECT c.relname
+        FROM pg_class AS c
+        JOIN pg_namespace AS n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'gold' AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+        """
+    ).fetchall()
 
     assert {row[0] for row in rows} == GOLD_TABLES
 
