@@ -1,0 +1,21 @@
+Limit  (cost=4199.41..4199.46 rows=20 width=14) (actual time=15.989..16.888 rows=16 loops=1)
+  Buffers: shared hit=174
+  ->  Sort  (cost=4199.41..4199.79 rows=152 width=14) (actual time=15.989..16.886 rows=16 loops=1)
+        Sort Key: (count(*)) DESC, region
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=174
+        ->  Finalize GroupAggregate  (cost=1000.30..4195.37 rows=152 width=14) (actual time=15.980..16.881 rows=16 loops=1)
+              Group Key: region
+              Buffers: shared hit=174
+              ->  Gather Merge  (cost=1000.30..4193.09 rows=152 width=14) (actual time=15.891..16.875 rows=17 loops=1)
+                    Workers Planned: 1
+                    Workers Launched: 1
+                    Buffers: shared hit=174
+                    ->  Partial GroupAggregate  (cost=0.29..3175.98 rows=152 width=14) (actual time=0.305..7.057 rows=8 loops=2)
+                          Group Key: region
+                          Buffers: shared hit=174
+                          ->  Parallel Index Only Scan using dim_earthquake_current_automatic_region_idx on dim_earthquake d  (cost=0.29..2633.17 rows=108257 width=6) (actual time=0.008..3.270 rows=91070 loops=2)
+                                Heap Fetches: 12
+                                Buffers: shared hit=174
+Planning Time: 0.067 ms
+Execution Time: 16.903 ms

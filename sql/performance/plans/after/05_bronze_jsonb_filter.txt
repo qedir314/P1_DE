@@ -1,0 +1,17 @@
+Aggregate  (cost=106622.35..106622.36 rows=1 width=16) (actual time=15.909..15.911 rows=1 loops=1)
+  Buffers: shared hit=11755
+  ->  Bitmap Heap Scan on earthquakes_raw b  (cost=325.57..106399.54 rows=44562 width=8) (actual time=3.883..14.833 rows=12168 loops=1)
+        Recheck Cond: (payload @> '{"properties": {"type": "quarry blast"}}'::jsonb)
+        Heap Blocks: exact=11746
+        Buffers: shared hit=11755
+        ->  Bitmap Index Scan on earthquakes_raw_payload_path_idx  (cost=0.00..314.43 rows=44562 width=0) (actual time=0.834..0.835 rows=12168 loops=1)
+              Index Cond: (payload @> '{"properties": {"type": "quarry blast"}}'::jsonb)
+              Buffers: shared hit=9
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.140 ms
+JIT:
+  Functions: 5
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+  Timing: Generation 0.193 ms, Inlining 0.000 ms, Optimization 0.150 ms, Emission 1.864 ms, Total 2.207 ms
+Execution Time: 16.164 ms
