@@ -1,0 +1,113 @@
+Finalize GroupAggregate  (cost=43850.36..44802.15 rows=7386 width=12) (actual time=102.469..108.312 rows=12 loops=1)
+  Group Key: ((EXTRACT(month FROM (f.event_time AT TIME ZONE 'UTC'::text)))::integer)
+  Buffers: shared hit=31208
+  ->  Gather Merge  (cost=43850.36..44641.96 rows=6188 width=12) (actual time=101.830..108.300 rows=35 loops=1)
+        Workers Planned: 2
+        Workers Launched: 2
+        Buffers: shared hit=31208
+        ->  Partial GroupAggregate  (cost=42850.33..42927.68 rows=3094 width=12) (actual time=90.328..93.458 rows=12 loops=3)
+              Group Key: ((EXTRACT(month FROM (f.event_time AT TIME ZONE 'UTC'::text)))::integer)
+              Buffers: shared hit=31208
+              ->  Sort  (cost=42850.33..42858.07 rows=3094 width=4) (actual time=90.056..91.507 rows=51947 loops=3)
+                    Sort Key: ((EXTRACT(month FROM (f.event_time AT TIME ZONE 'UTC'::text)))::integer)
+                    Sort Method: quicksort  Memory: 3073kB
+                    Buffers: shared hit=31208
+                    Worker 0:  Sort Method: quicksort  Memory: 1537kB
+                    Worker 1:  Sort Method: quicksort  Memory: 25kB
+                    ->  Parallel Append  (cost=0.00..42670.95 rows=3094 width=4) (actual time=71.270..88.096 rows=51947 loops=3)
+                          Buffers: shared hit=31096
+                          ->  Seq Scan on fact_earthquake_2000 f_1  (cost=0.00..0.01 rows=1 width=4) (actual time=0.008..0.008 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2001 f_2  (cost=0.00..0.01 rows=1 width=4) (actual time=0.006..0.006 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2002 f_3  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.002 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2003 f_4  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.002 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2004 f_5  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.003 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2005 f_6  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.002 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2006 f_7  (cost=0.00..0.01 rows=1 width=4) (actual time=0.003..0.004 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2007 f_8  (cost=0.00..0.01 rows=1 width=4) (actual time=0.003..0.003 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2008 f_9  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.002 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2009 f_10  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.002 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2010 f_11  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.002 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2011 f_12  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.002 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2012 f_13  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.002 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2013 f_14  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.002 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2014 f_15  (cost=0.00..0.01 rows=1 width=4) (actual time=0.004..0.004 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2015 f_16  (cost=0.00..0.01 rows=1 width=4) (actual time=0.004..0.004 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2016 f_17  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.002 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2017 f_18  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.002 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2027 f_28  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.002 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2028 f_29  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.002 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2029 f_30  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.002 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2030 f_31  (cost=0.00..0.01 rows=1 width=4) (actual time=0.003..0.003 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2031 f_32  (cost=0.00..0.01 rows=1 width=4) (actual time=0.001..0.001 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2032 f_33  (cost=0.00..0.01 rows=1 width=4) (actual time=0.003..0.003 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2033 f_34  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.002 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2034 f_35  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.002 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_2035 f_36  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.002 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Seq Scan on fact_earthquake_default f_37  (cost=0.00..0.01 rows=1 width=4) (actual time=0.002..0.002 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                          ->  Parallel Seq Scan on fact_earthquake_2020 f_21  (cost=0.00..5749.07 rows=421 width=4) (actual time=36.452..36.452 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                                Rows Removed by Filter: 202136
+                                Buffers: shared hit=4272
+                          ->  Parallel Seq Scan on fact_earthquake_2018 f_19  (cost=0.00..5407.27 rows=397 width=4) (actual time=31.511..31.511 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                                Rows Removed by Filter: 190531
+                                Buffers: shared hit=4015
+                          ->  Parallel Seq Scan on fact_earthquake_2019 f_20  (cost=0.00..5364.45 rows=394 width=4) (actual time=34.709..34.710 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                                Rows Removed by Filter: 188914
+                                Buffers: shared hit=3984
+                          ->  Parallel Seq Scan on fact_earthquake_2021 f_22  (cost=0.00..4644.50 rows=340 width=4) (actual time=30.767..30.767 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                                Rows Removed by Filter: 163468
+                                Buffers: shared hit=3450
+                          ->  Parallel Seq Scan on fact_earthquake_2025 f_26  (cost=0.00..4432.95 rows=414 width=4) (actual time=19.238..19.238 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                                Rows Removed by Filter: 140648
+                                Buffers: shared hit=2982
+                          ->  Parallel Seq Scan on fact_earthquake_2024 f_25  (cost=0.00..4432.77 rows=325 width=4) (actual time=0.010..14.624 rows=51947 loops=3)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                                Buffers: shared hit=3294
+                          ->  Parallel Seq Scan on fact_earthquake_2023 f_24  (cost=0.00..4306.91 rows=316 width=4) (actual time=22.691..22.691 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                                Rows Removed by Filter: 151617
+                                Buffers: shared hit=3199
+                          ->  Parallel Seq Scan on fact_earthquake_2022 f_23  (cost=0.00..4279.49 rows=314 width=4) (actual time=21.596..21.596 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                                Rows Removed by Filter: 150738
+                                Buffers: shared hit=3178
+                          ->  Parallel Seq Scan on fact_earthquake_2026 f_27  (cost=0.00..4038.11 rows=375 width=4) (actual time=16.723..16.723 rows=0 loops=1)
+                                Filter: (EXTRACT(year FROM (event_time AT TIME ZONE 'UTC'::text)) = '2024'::numeric)
+                                Rows Removed by Filter: 127577
+                                Buffers: shared hit=2722
+Planning:
+  Buffers: shared hit=56
+Planning Time: 0.433 ms
+Execution Time: 108.402 ms
