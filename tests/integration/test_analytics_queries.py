@@ -219,6 +219,28 @@ def test_aftershocks_within_seven_days_same_region(seeded_gold):
     assert [(row["event_id"], row["aftershock_count"]) for row in rows] == [("a1", 2)]
 
 
+def test_unknown_region_has_no_aftershock_count(db_conn):
+    # An Unknown-region M6+ event and an unrelated Unknown-region event in the same week,
+    # next to an Alaska mainshock with one real follower.
+    _load_events(
+        db_conn,
+        {
+            "u1": (datetime(2025, 1, 10, 12, 0, tzinfo=UTC), Decimal("6.5"), "Unknown", "us"),
+            "u2": (datetime(2025, 1, 12, 12, 0, tzinfo=UTC), Decimal("4.0"), "Unknown", "us"),
+            "k1": (datetime(2025, 1, 10, 13, 0, tzinfo=UTC), Decimal("6.1"), "Alaska", "ak"),
+            "k2": (datetime(2025, 1, 11, 12, 0, tzinfo=UTC), Decimal("3.0"), "Alaska", "ak"),
+        },
+    )
+
+    rows = _run_file(db_conn, "06_aftershocks_after_m6.sql")
+
+    # u2 is not counted for u1, and the unavailable count sorts after the real ones.
+    assert [(row["event_id"], row["aftershock_count"]) for row in rows] == [
+        ("k1", 1),
+        ("u1", None),
+    ]
+
+
 def test_magnitude_band_shares_sum_to_100(seeded_gold):
     rows = _run_file(seeded_gold, "07_magnitude_band_share_per_year.sql")
 
