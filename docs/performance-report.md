@@ -17,6 +17,9 @@ and what they cost.
   file in `sql/performance/rewrites/`.
 - After applying 010 and 011 with the `migrate` command, the four tables were vacuumed and analyzed
   exactly as for the baseline (`VACUUM (ANALYZE, PARALLEL 0)`).
+- Migration 012 (`gold.fact_event_time`, see "Keeping `event_id` unique") was added after these
+  measurements. None of the six queries reads that table, so the query times were not measured
+  again; its cost is in "Cost".
 - Each query: one warm-up run, then five runs of `EXPLAIN (ANALYZE, BUFFERS)` in a read-only
   transaction; the median `Execution Time` is reported and the plan of the median run is saved. The
   benchmark ran three times in a row; the committed plans are from run 2, as for the baseline.
@@ -137,13 +140,26 @@ The rewrite in `sql/performance/rewrites/06_year_filter_function.sql` asks the s
   an empty dimension before its first load, but whoever empties gold by hand should not analyze it
   before reloading.
 
+## Keeping `event_id` unique
+
+PostgreSQL requires the partition key in every unique constraint, so the partitioned fact's
+primary key is `(event_id, event_time)` and could no longer reject a second row for the same event
+in another year. Migration 012 restores the guarantee in the database: `gold.fact_event_time` holds
+one row per event with its one allowed `event_time` (primary key `event_id`), and the fact has a
+foreign key on `(event_id, event_time)` to it. A second fact row for an event is rejected by that
+foreign key when its time differs and by the fact's primary key when it is the same
+(`test_database_rejects_a_second_row_for_an_event`). When USGS revises an event's time,
+`load_gold` deletes the old fact row, updates the event's time in `gold.fact_event_time` and
+inserts the new row, in one transaction.
+
 ## Cost
 
 Migration time on the full database: `010_performance_indexes.sql` 46.2 s,
 `011_partition_fact.sql` 55.0 s (the copy of 1,471,469 rows into the partitions and both fact
-indexes).
+indexes), `012_fact_event_time.sql` 12.0 s (1,471,469 rows and the foreign key check).
 
-Sizes in `quakes`, from the `summary.md` of the before and after runs (partitions summed):
+Sizes in `quakes`, from the `summary.md` of the before and after runs (partitions summed); the
+new table was measured after migration 012:
 
 | table | table before | table after | indexes before | indexes after |
 | --- | ---: | ---: | ---: | ---: |
@@ -151,11 +167,13 @@ Sizes in `quakes`, from the `summary.md` of the before and after runs (partition
 | silver.earthquakes | 562 MB | 562 MB | 53 MB | 53 MB |
 | gold.dim_earthquake | 439 MB | 439 MB | 133 MB | 134 MB |
 | gold.fact_earthquake | 243 MB | 244 MB | 58 MB | 128 MB |
+| gold.fact_event_time (new, 012) | — | 73 MB | — | 135 MB |
 
 The GIN index alone is 540 MB, about a third of the bronze table it indexes, and every bronze
 insert now also updates it. It pays off only while queries like 05 search the raw payload; if they
 are rare, it is the first index to drop. The partial index costs 1,248 kB. On the fact, the primary
-key on two columns and the magnitude index (54 MB) add 70 MB.
+key on two columns and the magnitude index (54 MB) add 70 MB. `gold.fact_event_time` costs 73 MB
+plus 135 MB for its two unique indexes, the price of keeping `event_id` unique in the database.
 
 Load time was measured on `quakes_perf`, a restore of the M2-09 dump with 1,471,297 silver rows,
 never on `quakes`. Before each run `gold.fact_earthquake`, `gold.dim_earthquake` and the watermark
@@ -164,15 +182,21 @@ each, median:
 
 | code and schema | runs | median |
 | --- | --- | ---: |
-| before: `main` without 010 and 011 | 78.4 s, 79.8 s, 88.1 s | 79.8 s |
-| after: this change, 010 and 011 applied | 92.0 s, 87.5 s, 110.3 s | 92.0 s |
+| before: `main` without 010 to 012 | 78.4 s, 79.8 s, 88.1 s | 79.8 s |
+| with 010 and 011 (indexes, partitioning) | 92.0 s, 87.5 s, 110.3 s | 92.0 s |
+| with 010 to 012 (plus `gold.fact_event_time`) | 168.1 s, 153.4 s, 170.5 s | 168.1 s |
 
-A full gold load is about 15 percent slower: every fact row is routed to its partition, the fact
-has a second index to maintain, moved events are looked up and deleted first, and
-`dim_earthquake` maintains the new partial index. Each run produced 1,471,297 fact rows with as many
-distinct `event_id`s. After these loads the fact has 146 MB of indexes (58 MB before) and
-`dim_earthquake` 160 MB (159 MB before); indexes filled row by row during a load are larger than
-the ones `CREATE INDEX` builds in `quakes`. The extra cost of the GIN index on bronze inserts was not
+Partitioning and the new indexes made a full gold load about 15 percent slower: every fact row is
+routed to its partition, the fact has a second index to maintain, moved events are looked up and
+deleted first, and `dim_earthquake` maintains the new partial index. Keeping `event_id` unique in
+the database roughly doubles the time again: every event also writes a row of
+`gold.fact_event_time` with its two unique indexes, and every fact row passes a foreign key check.
+A full reload of all of silver now takes about 2.1 times as long as before; an incremental run
+loads a few hundred rows, where these costs are small. Each run produced 1,471,297 fact rows with as many
+distinct `event_id`s. After these loads the fact has 146 MB of indexes (58 MB before),
+`dim_earthquake` 160 MB (159 MB before) and `gold.fact_event_time` 73 MB with 127 MB of indexes;
+indexes filled row by row during a load are larger than the ones `CREATE INDEX` builds in
+`quakes`. The extra cost of the GIN index on bronze inserts was not
 measured.
 
 ## Bulk loading

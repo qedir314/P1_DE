@@ -9,6 +9,12 @@ erDiagram
     dim_magnitude_type ||--o{ fact_earthquake : "mag_type_key"
     dim_event_type ||--o{ fact_earthquake : "event_type_key"
     dim_earthquake ||--o| fact_earthquake : "earthquake_key, current version"
+    fact_event_time ||--o| fact_earthquake : "event_id, event_time"
+
+    fact_event_time {
+        text event_id PK "one allowed event_time per event"
+        timestamptz event_time UK "unique with event_id"
+    }
 
     fact_earthquake {
         text event_id PK "degenerate dimension"
@@ -85,5 +91,6 @@ erDiagram
   nothing is versioned.
 - **Degenerate dimension:** `event_id` in the fact is the USGS id. It has no dimension table of its
   own. Since the fact is partitioned by year (migration 011), its primary key is
-  `(event_id, event_time)`; one row per `event_id` is kept by `load_gold` (contract section 7).
+  `(event_id, event_time)`; `gold.fact_event_time` (migration 012) and the fact's foreign key to it
+  keep `event_id` unique in the database (contract section 7).
 - `dim_date` is filled once by migration 006 for 2000-01-01 to 2035-12-31.
