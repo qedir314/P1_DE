@@ -107,12 +107,11 @@ def _run_file(conn: psycopg.Connection, name: str) -> list[dict]:
         return cur.fetchall()
 
 
-@pytest.fixture
-def seeded_gold(db_conn):
-    """Ten events in two gold loads, the second with three revisions, so history exists."""
-    for minute, (event_id, (event_time, magnitude, region, network)) in enumerate(EVENTS.items()):
+def _load_events(conn: psycopg.Connection, events: dict) -> None:
+    """Insert the events into silver and run the real gold load once."""
+    for minute, (event_id, (event_time, magnitude, region, network)) in enumerate(events.items()):
         _insert_silver_row(
-            db_conn,
+            conn,
             event_id,
             event_time=event_time,
             magnitude=magnitude,
@@ -120,7 +119,13 @@ def seeded_gold(db_conn):
             network=network,
             loaded_at=FIRST_LOAD + timedelta(minutes=minute),
         )
-    load_gold(db_conn, uuid4())
+    load_gold(conn, uuid4())
+
+
+@pytest.fixture
+def seeded_gold(db_conn):
+    """Ten events in two gold loads, the second with three revisions, so history exists."""
+    _load_events(db_conn, EVENTS)
 
     _revise_silver_row(
         db_conn, "a1", hours_later=48, loaded_at=SECOND_LOAD, status="reviewed", title="a1 v2"
@@ -151,6 +156,30 @@ def test_monthly_counts_and_change(seeded_gold):
     assert rows[0]["change"] is None
     february = next(row for row in rows if (row["year"], row["month"]) == (2025, 2))
     assert february["change"] == -5
+
+
+def test_monthly_counts_include_empty_months(db_conn):
+    # Two events in January, none in February, one in March.
+    _load_events(
+        db_conn,
+        {
+            "g1": (datetime(2025, 1, 10, 12, 0, tzinfo=UTC), Decimal("2.0"), "Alaska", "ak"),
+            "g2": (datetime(2025, 1, 20, 12, 0, tzinfo=UTC), Decimal("2.5"), "Alaska", "ak"),
+            "g3": (datetime(2025, 3, 5, 12, 0, tzinfo=UTC), Decimal("3.0"), "Alaska", "ak"),
+        },
+    )
+
+    rows = _run_file(db_conn, "01_monthly_event_counts.sql")
+
+    columns = ("year", "month", "event_count", "prev_month_count", "change")
+    assert [tuple(row[column] for column in columns) for row in rows] == [
+        (2025, 1, 2, None, None),
+        (2025, 2, 0, 2, -2),
+        (2025, 3, 1, 0, 1),
+    ]
+    assert rows[1]["change_pct"] == -100
+    # A change from a month with no events has no percentage.
+    assert rows[2]["change_pct"] is None
 
 
 def test_top3_skips_null_magnitude_and_keeps_three(seeded_gold):
