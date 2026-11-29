@@ -288,3 +288,151 @@ unique and a conflicting insert is skipped, so fetching the same page again adds
 nothing. The feature is stored unchanged in `payload`. A record without `id`
 still lands, with `event_id` NULL, and the quality rules decide later whether it
 can reach silver. The table design belongs to the data model section.
+
+## Quality rules
+
+### Rules
+
+`quality/rules.py` implements the codes of
+[docs/contract.md](docs/contract.md) section 8. The limits are the constants at
+the top of that module and are inclusive: latitude 90 passes, 90.01 fails.
+
+| Code | Rule | Limits |
+| --- | --- | --- |
+| `R001` | `id` is missing or empty | non-empty string |
+| `R002` | `properties.time` is missing or not a valid timestamp | USGS milliseconds, non-negative |
+| `R003` | latitude is missing or outside the limit | −90 to 90 |
+| `R004` | longitude is missing or outside the limit | −180 to 180 |
+| `R005` | depth is outside the limit | −10 to 800 km |
+| `R006` | magnitude is outside the limit | −2 to 10 |
+| `R007` | the event time is in the future | later than `now` |
+| `R008` | `properties.updated` is missing or earlier than `time` | `updated >= time` |
+| `R009` | `geometry` is missing or is not a 3-value Point | `type` is `Point`, three coordinates |
+| `R010` | a field has the wrong JSON type | the types of contract section 2 |
+| `R011` | `status`, `type` or `net` is missing | present and not blank |
+
+A record can fail several rules, and every failure is reported, not just the
+first. `validate_feature` never raises; it returns the cleaned values or the list
+of failures. Two decisions are made in the module docstring:
+
+- a missing magnitude is **valid**, because an incomplete record is not a broken
+  one and gold keeps an `unknown` magnitude type;
+- `status = deleted` is **valid**, because a deletion is a real state of the
+  source and the SCD Type 2 dimension tracks it.
+
+### Quarantine
+
+`silver.quarantine` (`migrations/005_silver.sql`) holds one row per failed rule
+per bronze record: `bronze_id`, `event_id`, `rule_code`, `reason`, `payload`,
+`run_id` and `quarantined_at`, unique on `(bronze_id, rule_code)`. Rows are
+committed per batch, so they survive a failed run, and nothing is silently
+dropped: `tests/integration/test_quality_gate.py::test_nothing_vanishes` proves
+that every validated bronze row is accepted, quarantined or a superseded
+version.
+
+### Example quarantine row
+
+From a malformed mock run:
+
+```sql
+SELECT bronze_id, event_id, rule_code, reason, quarantined_at
+FROM silver.quarantine
+ORDER BY quarantine_id
+LIMIT 1;
+```
+
+```text
+ bronze_id |    event_id     | rule_code |                         reason                         |        quarantined_at
+-----------+-----------------+-----------+--------------------------------------------------------+-------------------------------
+         4 | mock-invalid-09 | R009      | geometry.coordinates is not a list of 3 values: [1, 2] | 2026-11-29 10:54:33.132195+00
+(1 row)
+```
+
+The reason names the field and shows the bad value, so the row explains itself
+without opening the payload. The failed rule per code in the same run:
+
+```sql
+SELECT rule_code, count(*) FROM silver.quarantine GROUP BY rule_code ORDER BY rule_code;
+```
+
+```text
+ rule_code | count
+-----------+-------
+ R001      |     1
+ R002      |     1
+ R003      |     1
+ R004      |     1
+ R005      |     1
+ R006      |     1
+ R008      |     1
+ R009      |     1
+ R010      |     1
+ R011      |     1
+(10 rows)
+```
+
+### Quality gate
+
+After a build validates and stages its rows, `quality/gate.py` computes
+
+```text
+invalid ratio = distinct quarantined bronze rows / bronze rows validated in this build
+```
+
+and fails when the ratio is **strictly greater** than
+`QUALITY_MAX_INVALID_RATIO`, default `0.05` (`config.py`, `.env.example`). A
+ratio equal to the threshold passes, `QUALITY_MAX_INVALID_RATIO=1` always
+passes, and a build that validates no rows has a ratio of `0.0` and is not
+gated.
+
+### When the gate fails
+
+The run ends with exit code 2 and status `quality_failed` in
+`ops.pipeline_runs`. Bronze, quarantine and the staging table
+`silver.earthquakes_stage` keep what they have; `silver.earthquakes`, gold and
+the watermark `silver_last_bronze_id` are untouched. That is possible because
+valid rows wait in the unlogged staging table and `publish_stage` runs only after
+the gate passes.
+
+```text
+WARNING quake_pipeline.silver.transform Quality gate failed: 10 of 10 bronze rows invalid (ratio 1.0000 above threshold 0.0500)
+ERROR quake_pipeline.cli Pipeline run ended with quality_failed. Invalid row ratio 1.0 exceeds quality gate threshold 0.05. Metrics {'rows_fetched': 10, 'rows_bronze': 10}
+```
+
+```sh
+echo "exit code $?"
+# exit code 2
+```
+
+A failed gate's `ops.pipeline_runs` row keeps only the ingest counters, because
+`build_silver` raises before returning its own; take validated and quarantined
+numbers from this log line and from `silver.quarantine`.
+
+### Recovering from a failed gate
+
+Repeat the command that failed with the gate disabled, then go back to the
+normal threshold. The procedure, its safety argument and the recovery for a
+wrong rule are in [docs/quality-gate.md](docs/quality-gate.md); the Compose form
+is:
+
+```sh
+docker compose run --rm -e QUALITY_MAX_INVALID_RATIO=1 pipeline run --mode incremental
+```
+
+Disabling the gate is the wrong answer when the bad data was caused by an API
+change: the rules are then pointing at a real problem, and the response schema
+or the rule has to be fixed instead (see the next section).
+
+### What the full load showed
+
+The full backfill of 2018-01-01 to 2026-11-27 validated 1,471,388 records and
+quarantined 91, all `R006`: 71 `ok` `ml` records with magnitudes from −2.31 to
+−2.01 (real micro-earthquakes just below the −2 floor), 19 `uw` `mh` records
+with magnitude exactly −5 and one `uu` `mh` at −9.99 (placeholders). The invalid
+ratio was 0.0000618 against 0.05
+([issue #43](https://github.com/qedir314/P1_DE/issues/43#issuecomment-7242748209)).
+
+The region rule takes the text after the last `, ` in `place`, which USGS does
+not always provide: 27 events of the full load are named like "2025 Kamchatka
+Peninsula, Russia Earthquake", giving the region "Russia Earthquake", or
+"Unknown" when there is no comma. 22 of those 27 are magnitude 6 or more.
