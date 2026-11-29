@@ -916,3 +916,30 @@ Each step also has its own tests:
 [`test_build_silver.py`](tests/integration/test_build_silver.py),
 [`test_scd2.py`](tests/integration/test_scd2.py) and
 [`test_fact_load.py`](tests/integration/test_fact_load.py).
+
+## Backfill and incremental
+
+|  | Backfill | Incremental |
+| --- | --- | --- |
+| Command | `run --mode backfill --start YYYY-MM-DD --end YYYY-MM-DD`, inclusive UTC dates | `run --mode incremental`, also what the scheduler starts |
+| Window | `[start 00:00, end + 1 day 00:00)` in UTC, clipped to the current time | `starttime` = `BACKFILL_FLOOR_DATE` (default 2018-01-01), `endtime` = now |
+| Time filter sent to the API | `starttime` and `endtime` of each chunk, on the event time | `updatedafter` = the watermark `incremental_updated_after` minus 10 minutes (`OVERLAP`), or now minus 30 days (`FIRST_RUN_LOOKBACK`) on the first run |
+| How the range is split | chunks of `USGS_CHUNK_DAYS` days on a fixed grid from 1970-01-01, clipped to the window; pages inside each chunk | not split; pages of the whole answer |
+| Progress marker | `ops.ingestion_checkpoints`: `status` and `next_offset` per chunk | the watermark `incremental_updated_after`, written with the last page |
+| A second identical run | every chunk is `done`: no API request, nothing changes | asks again from the new watermark minus 10 minutes; versions already stored are skipped by their payload hash |
+
+The constants are in [`ingestion/ingest.py`](src/quake_pipeline/ingestion/ingest.py) and
+[`ingestion/chunks.py`](src/quake_pipeline/ingestion/chunks.py); pagination, rate limiting and
+retries are described under [Ingestion](#ingestion). The incremental run always sends `starttime`,
+because without it USGS searches only the last 30 days and revisions of older events would be
+missed. The 10-minute overlap is a safety margin around the watermark; the duplicates it brings do
+nothing, because bronze skips identical payloads.
+
+After bronze the two modes are identical. The silver build takes the bronze rows with `bronze_id`
+above `silver_last_bronze_id`, and the gold load takes the silver rows with `loaded_at` above
+`gold_last_silver_loaded_at`, whichever mode fetched them.
+
+The modes work together: a backfill fetches a date range once, and USGS's later revisions of those
+events arrive through incremental runs. A revised event becomes a new bronze row, an updated silver
+row, a new `gold.dim_earthquake` version if a tracked column changed, and an updated fact row, as
+event `ci41580808` under "SCD Type 2" shows.
