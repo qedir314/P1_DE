@@ -26,6 +26,7 @@ curl -X POST http://127.0.0.1:8000/control \
 | `{"fail": true}` | Return 500 until set to `false`. |
 | `{"delay_seconds": 2}` | Delay successful responses by two seconds. Use `0` to clear the delay. |
 | `{"dataset": "malformed"}` | Serve fixture records that exercise R001 through R011. |
+| `{"dataset": "mixed"}` | Serve the three valid events and one event with an invalid latitude. |
 | `{"dataset": "revised"}` | Serve revised events with the same event IDs as the valid fixture. |
 
 Restore the initial behavior with

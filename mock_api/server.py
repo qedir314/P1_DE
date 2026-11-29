@@ -32,6 +32,13 @@ class MockServer(ThreadingHTTPServer):
             ]
             for name in _DATASETS
         }
+        # One known invalid record alongside all three valid records for the gate demo.
+        bad = next(
+            feature
+            for feature in self.datasets["malformed"]
+            if feature.get("id") == "mock-invalid-03"
+        )
+        self.datasets["mixed"] = [*self.datasets["valid"], bad]
         self.behavior = Behavior()
         self.lock = Lock()
         super().__init__((host, port), MockHandler)
@@ -40,7 +47,7 @@ class MockServer(ThreadingHTTPServer):
         with self.lock:
             behavior = replace(self.behavior, **changes)
             if behavior.dataset not in self.datasets:
-                raise ValueError("dataset must be valid, revised, or malformed")
+                raise ValueError(f"dataset must be one of: {', '.join(self.datasets)}")
             if type(behavior.rate_limit) is not int or behavior.rate_limit < 0:
                 raise ValueError("rate_limit must be a non-negative integer")
             if not isinstance(behavior.fail, bool):
