@@ -812,3 +812,107 @@ WHERE event_id = 'ci41580808'
          666323 | automatic | M 0.7 - 8 km N of Borrego Springs, CA
 (1 row)
 ```
+
+## Idempotency
+
+Running the same command twice leaves every data table with the same rows (contract section 6,
+rule 1). Each table has a unique key and a rule for what happens when a row with that key arrives
+again:
+
+| Table | Unique key | Rule on conflict | Where in the code |
+| --- | --- | --- | --- |
+| `bronze.earthquakes_raw` | `payload_hash` | do nothing: an identical payload is stored once | `store_page` in [`ingestion/ingest.py`](src/quake_pipeline/ingestion/ingest.py) |
+| `ops.ingestion_checkpoints` | `(chunk_start, chunk_end)` | planned chunks: do nothing; a `done` chunk is skipped | [`ingestion/checkpoints.py`](src/quake_pipeline/ingestion/checkpoints.py) |
+| `ops.watermarks` | `name` | update the value | `ingest.py`, `silver/transform.py`, `gold/facts.py` |
+| `silver.earthquakes_stage` | `bronze_id` | emptied at the start of every build, then filled again | [`silver/transform.py`](src/quake_pipeline/silver/transform.py) |
+| `silver.quarantine` | `(bronze_id, rule_code)` | do nothing | `silver/transform.py` |
+| `silver.earthquakes` | `event_id` | update only when the staged version has a newer `source_updated_at` and a different `record_hash` | `publish_stage` in `silver/transform.py` |
+| `gold.dim_network`, `gold.dim_magnitude_type`, `gold.dim_event_type` | `network_code`, `mag_type`, `event_type` | do nothing | [`gold/dims.py`](src/quake_pipeline/gold/dims.py) |
+| `gold.dim_date` | `date_key` | filled once by migration 006, never written by a run | [`migrations/006_gold.sql`](migrations/006_gold.sql) |
+| `gold.dim_earthquake` | `(event_id, valid_from)`, and one current row per `event_id` (partial unique index) | no `ON CONFLICT`: a version is opened only for an event without a current row, and a version is closed only for a newer one with another hash | [`gold/scd2.py`](src/quake_pipeline/gold/scd2.py) |
+| `gold.fact_earthquake` | `event_id` | update only when a business column `IS DISTINCT FROM` the stored value | `upsert_facts` in [`gold/facts.py`](src/quake_pipeline/gold/facts.py) |
+
+Bronze, the staging table and quarantine are written with `bulk_upsert`
+([`db/bulk.py`](src/quake_pipeline/db/bulk.py)): it streams the rows with `COPY` into a temporary
+table and moves them with one `INSERT ... ON CONFLICT`. It does not commit; the caller's
+transaction decides.
+
+Because a guard skips identical rows, a no-op changes neither `loaded_at` nor `run_id` of a stored
+row. In the run metrics, `rows_gold` counts fact rows inserted or really changed: a revision that
+only corrects `url` reports `rows_gold` 0, next to `scd2_versions_opened`, the number of versions
+opened in `gold.dim_earthquake`.
+
+### Watermarks and transactions
+
+| Name in `ops.watermarks` | Written by | Meaning | Committed together with |
+| --- | --- | --- | --- |
+| `incremental_updated_after` | `ingest`, incremental mode | the window end of the last incremental run; the next one asks for updates after it minus 10 minutes | the last page of bronze rows of that run |
+| `silver_last_bronze_id` | `build_silver` | the highest `bronze_id` already validated | the publish of the staging table into `silver.earthquakes` |
+| `gold_last_silver_loaded_at` | `load_gold` | the newest `loaded_at` of silver already in gold | the whole gold load: Type 1 dimensions, SCD2 changes and fact upsert |
+
+Data and its progress marker always commit in one transaction (contract section 6, rule 2):
+
+- **Ingest:** each page of bronze rows commits with its checkpoint (`next_offset`, or `done` after
+  the last page). After a crash, the committed pages stay and the next run continues at
+  `next_offset`; a page fetched again adds nothing, because its payloads are already stored.
+- **Silver:** quarantine rows commit per batch; the publish into `silver.earthquakes` and
+  `silver_last_bronze_id` commit together. After a crash before the publish, silver and the
+  watermark are unchanged, the next build validates the same bronze rows again, and their
+  quarantine rows do nothing on conflict.
+- **Gold:** the whole load and `gold_last_silver_loaded_at` are one transaction; a crash rolls all
+  of it back and the next load repeats it.
+- **One run at a time:** every run holds a PostgreSQL advisory lock (`run_lock` in
+  [`runs.py`](src/quake_pipeline/runs.py)). A second run that finds it taken exits with code 0 and
+  a warning, and a run row left `running` by a killed process is marked `failed` by the next run.
+
+To reload gold from silver by hand, empty the gold tables and also delete the watermark row, or
+`load_gold` finds nothing newer than the old watermark and loads nothing:
+
+```sql
+DELETE FROM ops.watermarks WHERE name = 'gold_last_silver_loaded_at';
+```
+
+Do not run `ANALYZE` on the emptied tables before that reload: with statistics that say
+`gold.dim_earthquake` is empty, the planner picks a plan for the SCD2 insert that rescans the
+growing table for every silver row, and a full reload that normally takes about 80 seconds did not
+finish in 43 minutes.
+
+Not idempotent by design: `ops.pipeline_runs` gets one new row per run, because it is the run
+history, and `ops.schema_drift_events` records the drift findings of each run.
+
+### Evidence
+
+The same backfill, run twice against the mock API on a scratch database, with the row-count query
+from "Row counts" after each run:
+
+```bash
+python -m quake_pipeline run --mode backfill --start 2025-01-01 --end 2025-01-05
+```
+
+```text
+after the first run
+ bronze | silver | quarantine | dim_earthquake | fact
+--------+--------+------------+----------------+------
+      3 |      3 |          0 |              3 |    3
+(1 row)
+
+after the second run
+ bronze | silver | quarantine | dim_earthquake | fact
+--------+--------+------------+----------------+------
+      3 |      3 |          0 |              3 |    3
+(1 row)
+```
+
+The second run logged `Pipeline run succeeded. Metrics {'rows_fetched': 0, 'rows_bronze': 0,
+'rows_validated': 0, 'rows_quarantined': 0, 'rows_silver': 0, 'rows_gold': 0,
+'scd2_versions_opened': 0}`: its chunks were `done`, so it asked the API nothing.
+
+The tests in [`tests/integration/test_idempotency.py`](tests/integration/test_idempotency.py) are
+the evidence: a repeated run, a repeated backfill (also with the data really fetched again), a
+split backfill and incremental runs without new data leave the checksum of every table unchanged.
+Each step also has its own tests:
+[`test_bulk_upsert.py`](tests/integration/test_bulk_upsert.py),
+[`test_ingest_bronze.py`](tests/integration/test_ingest_bronze.py),
+[`test_build_silver.py`](tests/integration/test_build_silver.py),
+[`test_scd2.py`](tests/integration/test_scd2.py) and
+[`test_fact_load.py`](tests/integration/test_fact_load.py).
