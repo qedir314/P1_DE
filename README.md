@@ -537,9 +537,9 @@ one version and file 08 returns no rows; history builds up with the incremental 
 
 ### Sample output
 
-From the full dataset on 2026-11-28: `gold.fact_earthquake` held 1,471,458 events from
-2018-01-01 00:01 UTC to 2026-11-28 17:12 UTC, loaded by a backfill of 2018-01-01 to 2026-11-27 and one
-incremental run. Each block shows the first 10 rows.
+From the full dataset on 2026-11-29: `gold.fact_earthquake` held 1,471,469 events from
+2018-01-01 00:01 UTC to 2026-11-28 17:41 UTC, loaded by a backfill of 2018-01-01 to 2026-11-27 and two
+incremental runs. Each block shows the first 10 rows.
 
 `01_monthly_event_counts.sql`:
 
@@ -577,7 +577,9 @@ incremental run. Each block shows the first 10 rows.
 
 "Same region" means the same text after the last comma of `place`. USGS names its largest events
 in `place` (for example "2025 Kamchatka Peninsula, Russia Earthquake"), so such an event forms a
-region of its own and shows few or no aftershocks.
+region of its own and shows few or no aftershocks. Mainshocks in region `Unknown` (a place without
+a comma) are not matched at all and show an empty count, because that label groups unrelated
+events from anywhere.
 
 `09_attribute_changes_per_network.sql`:
 
@@ -585,9 +587,9 @@ region of its own and shows few or no aftershocks.
  network_code | events | versions | events_with_history | title_changes | status_changes | avg_closed_version_hours
 --------------+--------+----------+---------------------+---------------+----------------+--------------------------
  aacse        |   2425 |     2425 |                   0 |             0 |              0 |
- ak           | 348184 |   348184 |                   0 |             0 |              0 |
+ ak           | 348185 |   348185 |                   0 |             0 |              0 |
  av           |  83942 |    83942 |                   0 |             0 |              0 |
- ci           | 231844 |   231850 |                   6 |             3 |              6 |                    17.13
+ ci           | 231851 |   231857 |                   6 |             3 |              6 |                    17.13
  ew           |      2 |        2 |                   0 |             0 |              0 |
  hv           | 106975 |   106975 |                   0 |             0 |              0 |
  iscgem       |     79 |       79 |                   0 |             0 |              0 |
