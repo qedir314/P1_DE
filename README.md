@@ -1,5 +1,31 @@
 # Project 1 - Data Engineering
 
+A batch pipeline that loads earthquake events from the USGS event API into PostgreSQL: raw JSON in
+bronze, validated events in silver, and a star schema with an SCD Type 2 dimension in gold. It
+resumes after a crash, can be run again without changing the data, and runs on a schedule in
+Docker Compose.
+
+## Team
+
+| Member | GitHub | Role |
+| --- | --- | --- |
+| Member 1 | [`aalizada1140`](https://github.com/aalizada1140) | API client, resumable ingestion, detection of API changes, validation rules, quality gate and the silver layer |
+| Member 2 | [`qedir314`](https://github.com/qedir314) | database schema, gold star schema (SCD Type 2), bulk loading, performance tuning and SQL analytics; project manager |
+| Member 3 | [`bagirzadeayaz`](https://github.com/bagirzadeayaz) | Docker, CI/CD, orchestration, run tracking and failure and recovery testing |
+
+## Contents
+
+- [How to run](#how-to-run), with the [architecture](#architecture),
+  [failure and recovery](#failure-and-recovery) and [run history](#run-history)
+- [Ingestion](#ingestion), [quality rules](#quality-rules) and
+  [API change detection](#api-change-detection)
+- [Analytics queries](#analytics-queries)
+- [Data model](#data-model) and [SCD Type 2](#scd-type-2)
+- [Idempotency](#idempotency) and [backfill and incremental runs](#backfill-and-incremental)
+- [Performance](#performance), summarized from the
+  [performance report](docs/performance-report.md)
+- [Git exercises](#git-exercises)
+
 ## Development setup
 
 Create a virtual environment with Python 3.12.
@@ -1053,3 +1079,69 @@ The modes work together: a backfill fetches a date range once, and USGS's later 
 events arrive through incremental runs. A revised event becomes a new bronze row, an updated silver
 row, a new `gold.dim_earthquake` version if a tracked column changed, and an updated fact row, as
 event `ci41580808` under "SCD Type 2" shows.
+
+## Performance
+
+The six slow queries of [`sql/performance/`](sql/performance/) were measured on the full dataset
+(1,471,469 fact rows) before and after migrations 010 and 011 and one query rewrite: the median
+`Execution Time` of five `EXPLAIN (ANALYZE, BUFFERS)` runs, on the same machine and settings. The
+method, the saved plans and an explanation of every plan change are in the
+[performance report](docs/performance-report.md); the starting point is the
+[performance baseline](docs/performance-baseline.md).
+
+| Query | Technique | Before (ms) | After (ms) | Speed-up |
+| --- | --- | ---: | ---: | ---: |
+| 01 date range on the fact | partitioning by year (pruning) | 96.966 | 14.066 | 6.9× |
+| 02 region and magnitude | index `(magnitude DESC, event_id)` | 153.054 | 2.493 | 61.4× |
+| 03 current automatic versions | partial index | 116.089 | 16.903 | 6.9× |
+| 04 point in time | partitioning (pruning on the fact side) | 302.651 | 143.303 | 2.1× |
+| 05 JSONB filter on bronze | GIN index `jsonb_path_ops` | 357.052 | 16.164 | 22.1× |
+| 06 year filter, original | partitioning, no pruning through a function | 181.759 | 108.402 | 1.7× |
+| 06 year filter, rewritten | a half-open UTC range instead of a function, with pruning | 181.759 | 42.456 | 4.3× |
+
+What it costs: the GIN index is 540 MB, and a full reload of gold from all of silver takes 168.1 s
+instead of 79.8 s, mostly because `gold.fact_event_time` (migration 012) keeps `event_id` unique in
+the partitioned fact. An incremental run loads a few hundred rows, where this is small. Bulk loading
+with `COPY` (`bulk_upsert`) writes 100,000 rows in 0.60 s, against 37.87 s with one `INSERT` per
+row.
+
+## Git exercises
+
+How the team works: every change goes through a feature branch and a pull request that another
+member reviews. `main` is protected: a merge needs one approval and the four CI checks (Lint, Unit
+tests, Integration tests, Docker image), force-pushes and deletion are blocked, and the rules also
+apply to administrators. GitHub's activity log for `main` holds only pull request merges, so its
+history was never rewritten. A pre-commit hook checks that every commit message follows
+Conventional Commits.
+
+### Merge conflict
+
+**Who:** `qedir314`, in [pull request #70](https://github.com/qedir314/P1_DE/pull/70), merge commit
+[`3deb8f4`](https://github.com/qedir314/P1_DE/commit/3deb8f4).
+
+Pull request #70 (analytics queries) and pull request #73 (`aalizada1140`, the ingestion and quality
+sections) both added a section at the end of `README.md`. After #73 was merged, GitHub marked #70 as
+conflicting, and `git merge main` on the branch stopped with
+`CONFLICT (content): Merge conflict in README.md`. The conflict was resolved by keeping both: main's
+three sections first, then the analytics section (parents `e58e360` and `3b30760`).
+
+**What we learned:** two branches that only add text at the same place in a file still conflict.
+Merging `main` into the branch, instead of rebasing it, kept the commits already under review and
+needed no force-push, and `git diff main -- README.md` afterwards showed that no line of `main` was
+lost.
+
+### Interactive rebase
+
+**Who:** `qedir314`, on the branch of [pull request #71](https://github.com/qedir314/P1_DE/pull/71),
+before the pull request was opened.
+
+The header comment of `sql/performance/04_point_in_time.sql` said the join "may use" the
+`(event_id, valid_from)` index, but the saved plan showed that it does not. The fix was committed
+with `git commit --fixup=ed163ac` and folded into the commit it corrects with
+`git rebase -i --autosquash main`: six commits became five (`ad620ae` to
+[`7076ba5`](https://github.com/qedir314/P1_DE/commit/7076ba5)), and `git diff f2d3cbf 7076ba5` was
+empty, so the content did not change.
+
+**What we learned:** a fixup commit and `--autosquash` keep every commit atomic without editing the
+todo list by hand. Rebasing before the first push needs no force-push, and the reflog still lists
+the commits from before the rebase, so a rebase that goes wrong can be undone.
