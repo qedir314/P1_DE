@@ -271,7 +271,7 @@ is still starting, and the pipeline runs only if the control request succeeds.
 
 ```sh
 docker compose --profile demo up -d mock-api
-curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 \
+curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 \
   -X POST http://127.0.0.1:8000/control \
   -H 'Content-Type: application/json' -d '{"rate_limit":2}' &&
   docker compose run --rm -e USGS_BASE_URL=http://mock-api:8000 pipeline run --mode incremental
@@ -672,7 +672,7 @@ incremental runs. Each block shows the first 10 rows.
  us6000r0qc    | 2025-07-29 23:36:01.341+00 | Russia                            |      6.00 | M 6.0 - 124 km ENE of Ozernovskiy, Russia                       |             1502
 ```
 
-"Same region" means the same text after the last comma of `place`. A title such as "2025 Kamchatka
+"Same region" means the same text after the last comma of `place`. A place such as "2025 Kamchatka
 Peninsula, Russia Earthquake" produces the label `Russia Earthquake` and misses nearby events with
 a different label. Mainshocks in region `Unknown` (a place without a comma) show an empty count,
 because that label groups unrelated events from anywhere.
@@ -1126,8 +1126,11 @@ sections) both added a section at the end of `README.md`. After #73 was merged, 
 conflicting, and `git merge main` on the branch stopped with
 `CONFLICT (content): Merge conflict in README.md`. The resolution kept both additions, with main's
 three sections first and the analytics section after them (parents `e58e360` and `3b30760`).
-The team learned that additions at the same insertion point can conflict and that merging `main`
-into the feature branch preserves the commits already under review.
+
+**What we learned:** two branches that only add text at the same place in a file still conflict.
+Merging `main` into the feature branch, instead of rebasing it, kept the commits already under
+review without a force-push, and `git diff main -- README.md` afterwards showed that no line of
+`main` was lost.
 
 ### Interactive rebase
 
@@ -1141,25 +1144,34 @@ with `git commit --fixup=ed163ac` and folded into the commit it corrects with
 [`7076ba5`](https://github.com/qedir314/P1_DE/commit/7076ba5)), and `git diff f2d3cbf 7076ba5` was
 empty, so the content did not change.
 
-The team learned that `--autosquash` folds a fix into its original commit and that rebasing before
-the first push keeps the shared history intact.
+**What we learned:** `--autosquash` folds a fixup commit into the commit it corrects without editing
+the todo list by hand. Rebasing before the first push needs no force-push and keeps the shared
+history intact, and the reflog still lists the old commits if a rebase goes wrong.
 
 ### Revert
 
-**Who:** `bagirzadeayaz`, [revert commit `61ccf3d`](https://github.com/qedir314/P1_DE/commit/61ccf3d1e3050f0cce75682190c4a7c5144944fd).
+**Who:** `bagirzadeayaz`, in [pull request #80](https://github.com/qedir314/P1_DE/pull/80),
+[revert commit `61ccf3d`](https://github.com/qedir314/P1_DE/commit/61ccf3d1e3050f0cce75682190c4a7c5144944fd).
 
 `git revert --no-commit` undid [commit `22eb3b6`](https://github.com/qedir314/P1_DE/commit/22eb3b6858333276d6d4a67ed1a6bb74f24d3f1e)
 from #70, whose SQL comment generalized from the Kamchatka example. Resolving the conflict kept the
 later `Unknown` region explanation, and comparing the SQL without comments confirmed the query was
-unchanged. The exercise showed how a revert adds an inverse commit while preserving both the
-original history and later changes.
+unchanged.
+
+**What we learned:** a revert undoes a merged commit with a new, inverse commit, so `main` is never
+rewritten and the original commit stays in its history. When later commits changed the lines
+around it, the revert stops with a conflict that has to be resolved by hand to keep those later
+changes.
 
 ### Cherry-pick
 
-**Who:** `bagirzadeayaz`, [source `7df8dba`](https://github.com/qedir314/P1_DE/commit/7df8dbade22b97833ff4afac9d82303add7a352b)
+**Who:** `bagirzadeayaz`, in [pull request #80](https://github.com/qedir314/P1_DE/pull/80),
+[source `7df8dba`](https://github.com/qedir314/P1_DE/commit/7df8dbade22b97833ff4afac9d82303add7a352b)
 and [cherry-picked commit `dbaf866`](https://github.com/qedir314/P1_DE/commit/dbaf866286187d8d067ba19027e3ce628e2b9ef0).
 
 `git cherry-pick -x` brought the retry demo fix from `docs/s02-retry-demo-source` into the S-02
 branch. The fix waits for the mock API to accept its control request before launching the demo.
-The exercise showed how to apply a single fix from another branch and preserve its source commit
-in the message for traceability.
+
+**What we learned:** `git cherry-pick` copies one commit's change onto another branch as a new
+commit with a new hash, without merging the rest of the source branch. The `-x` option writes the
+source commit into the message, so the two copies can be traced to each other.
