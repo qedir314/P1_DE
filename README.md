@@ -597,3 +597,391 @@ events from anywhere.
  ld           |     87 |       87 |                   0 |             0 |              0 |
  mb           |  21863 |    21863 |                   0 |             0 |              0 |
 ```
+
+## Data model
+
+The database has four schemas, `ops`, `bronze`, `silver` and `gold`, created by the numbered SQL
+files in [`migrations/`](migrations/) (`python -m quake_pipeline migrate` applies the missing ones).
+Data flows from `bronze.earthquakes_raw` to `silver.earthquakes`, with rejected records in
+`silver.quarantine`, and on to the gold star schema; `ops` holds the run history, checkpoints,
+watermarks and drift findings. The column lists are in [`docs/contract.md`](docs/contract.md)
+section 7 and in the migration files.
+
+| Layer | Tables | One row is | Written by | Changed how |
+| --- | --- | --- | --- | --- |
+| bronze | `bronze.earthquakes_raw` | one distinct version of a USGS feature as received, the whole feature unchanged in `payload` (JSONB) | `ingest` in [`ingestion/ingest.py`](src/quake_pipeline/ingestion/ingest.py) | insert only, never updated or deleted; a row whose `payload_hash` is already stored is skipped |
+| silver | `silver.earthquakes` | one event: its latest valid version, typed and cleaned | `build_silver` in [`silver/transform.py`](src/quake_pipeline/silver/transform.py) | inserted, or updated when a newer, different version arrives |
+| silver | `silver.quarantine` | one failed rule of one bronze record, with the rule code and the reason | `build_silver` | insert only; kept when a run fails |
+| gold | `gold.fact_earthquake`, `gold.fact_event_time` and five dimensions | see "Star schema" below | `load_gold` in [`gold/facts.py`](src/quake_pipeline/gold/facts.py) | Type 1 dimensions get new values, `gold.dim_earthquake` opens versions (SCD Type 2), the fact is upserted; an event whose `event_time` was revised moves to the partition of its new year |
+
+`silver.earthquakes_stage` is the working table of a silver build: it is emptied at the start of
+each build, filled with the validated rows, and published into `silver.earthquakes` only after the
+quality gate has passed.
+
+### Star schema
+
+**One row of `gold.fact_earthquake` is one earthquake event.**
+
+```mermaid
+erDiagram
+    dim_date ||--o{ fact_earthquake : "date_key"
+    dim_network ||--o{ fact_earthquake : "network_key"
+    dim_magnitude_type ||--o{ fact_earthquake : "mag_type_key"
+    dim_event_type ||--o{ fact_earthquake : "event_type_key"
+    dim_earthquake ||--o| fact_earthquake : "earthquake_key, current version"
+    fact_event_time ||--o| fact_earthquake : "event_id, event_time"
+
+    fact_earthquake {
+        text event_id PK "degenerate dimension"
+        timestamptz event_time PK "partition key"
+        bigint earthquake_key FK
+        int date_key FK
+        int network_key FK
+        int mag_type_key FK
+        int event_type_key FK
+    }
+    fact_event_time {
+        text event_id PK
+        timestamptz event_time UK "unique with event_id"
+    }
+    dim_earthquake {
+        bigint earthquake_key PK
+        text event_id UK
+        timestamptz valid_from UK
+        timestamptz valid_to
+        boolean is_current
+    }
+    dim_date {
+        int date_key PK
+        date full_date UK
+    }
+    dim_network {
+        int network_key PK
+        text network_code UK
+    }
+    dim_magnitude_type {
+        int mag_type_key PK
+        text mag_type UK
+    }
+    dim_event_type {
+        int event_type_key PK
+        text event_type UK
+    }
+```
+
+The full column list is in [`docs/er-diagram.md`](docs/er-diagram.md).
+
+| Dimension | Type | Natural key | What it holds |
+| --- | --- | --- | --- |
+| `gold.dim_date` | static | `full_date` (`date_key` is `yyyymmdd`) | one row per day from 2000-01-01 to 2035-12-31, filled once by migration 006 |
+| `gold.dim_network` | Type 1 | `network_code` | one row per USGS network |
+| `gold.dim_magnitude_type` | Type 1 | `mag_type` | one row per magnitude type, plus the row `unknown` (`UNKNOWN_MAG_TYPE` in [`gold/dims.py`](src/quake_pipeline/gold/dims.py)) for an event without a magnitude type |
+| `gold.dim_event_type` | Type 1 | `event_type` | one row per event type, for example `earthquake` or `quarry blast` |
+| `gold.dim_earthquake` | SCD Type 2 | `event_id` with `valid_from` | one row per version of an event's descriptive attributes (see "SCD Type 2") |
+
+`event_id` stays in the fact as a degenerate dimension: the USGS id, with no dimension table of
+its own. `date_key` comes from the UTC date of `event_time`, so the day of an event never depends
+on the session time zone. The measures are `magnitude`, `depth_km`, `latitude`, `longitude`,
+`significance`, `felt_reports`, `station_count`, `cdi`, `mmi`, `azimuthal_gap` and `rms`, next to
+`event_time` and `source_updated_at`.
+
+**Partitions and the key of the fact.** `gold.fact_earthquake` is partitioned by the UTC year of
+`event_time` (migration 011): one partition per year from 2000 to 2035, plus a default partition.
+PostgreSQL needs the partition key in every unique constraint, so the primary key is
+`(event_id, event_time)`. `event_id` is still unique, as contract section 7 requires:
+`gold.fact_event_time` (migration 012) holds one row per event with its allowed `event_time`, and
+the fact's foreign key on `(event_id, event_time)` points to it, so the database rejects a second
+row for the same event. Why the fact is partitioned, and what it costs, is in
+[`docs/performance-report.md`](docs/performance-report.md).
+
+### Row counts
+
+The queries in this and the following sections are plain SQL. Pipe one into `psql` in the database
+container; a here-document avoids quoting problems in Git Bash:
+
+```bash
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+SELECT count(*) FROM gold.fact_earthquake;
+SQL
+```
+
+```sql
+SELECT (SELECT count(*) FROM bronze.earthquakes_raw) AS bronze,
+       (SELECT count(*) FROM silver.earthquakes) AS silver,
+       (SELECT count(*) FROM silver.quarantine) AS quarantine,
+       (SELECT count(*) FROM gold.dim_earthquake) AS dim_earthquake,
+       (SELECT count(*) FROM gold.fact_earthquake) AS fact;
+```
+
+On the full dataset (the backfill of 2018-01-01 to 2026-11-27 plus two incremental runs), on
+2026-11-29 at 17:23 UTC:
+
+```text
+ bronze  | silver  | quarantine | dim_earthquake |  fact
+---------+---------+------------+----------------+---------
+ 1471580 | 1471469 |         91 |        1471476 | 1471469
+(1 row)
+```
+
+Bronze has more rows than silver because it keeps every version it received and the 91
+quarantined records; `dim_earthquake` has 7 rows more than the fact because 7 events have a second
+version. Timestamps, keys and counts in the samples of these sections differ from run to run.
+
+## SCD Type 2
+
+`gold.dim_earthquake` keeps the descriptive attributes of an event that USGS revises after its
+first report, for example `status` going from `automatic` to `reviewed` or a corrected `place`. It
+is the Type 2 dimension because its changes are real and arrive from the API by themselves
+(contract section 7, "Open design point"); the cost is a row for every event, so it is as large as
+the fact.
+
+| Columns | Behaviour |
+| --- | --- |
+| `title`, `place`, `region`, `status`, `alert`, `tsunami` (`TRACKED_COLUMNS` in [`gold/scd2.py`](src/quake_pipeline/gold/scd2.py)) | tracked: a change opens a new version |
+| `url` | not tracked: a corrected link is copied onto every version of the event, no version is opened |
+| magnitude, depth and the other measures | not in the dimension: they live in the fact, whose row is updated |
+
+- `earthquake_key` is the surrogate key, one per version; the fact points to it.
+- `valid_from` is the USGS `updated` time (`source_updated_at`) of the version.
+- `valid_to` is the `valid_from` of the next version, or `9999-12-31` (`OPEN_VALID_TO`) for the
+  version that is still valid. The intervals are half-open, `[valid_from, valid_to)`, so at every
+  moment exactly one version is valid.
+- `is_current` is true for exactly one version per event; the partial unique index
+  `uq_dim_earthquake_current` on `event_id WHERE is_current` enforces it.
+
+How a revision is applied, by `load_dim_earthquake` in the same transaction as the rest of the gold
+load:
+
+1. For each silver row loaded since the previous gold load, `record_hash` is computed in SQL by
+   `TRACKED_HASH_SQL`: a SHA-256 over the six tracked columns.
+2. An event without a current version gets its first version.
+3. An event whose silver row is newer (`source_updated_at` after the current `valid_from`) and has
+   another hash: the current version is closed (`valid_to` becomes the new `source_updated_at`,
+   `is_current` false) and a new version is opened.
+4. The same hash: nothing changes, apart from a corrected `url`.
+5. `upsert_facts` then points the fact row to the new `earthquake_key`.
+
+`valid_from` is the time USGS published the version, not the time we loaded it: the same data
+loaded today or next week gives the same history.
+
+What the dimension cannot show: silver keeps only the newest version of an event, so
+`dim_earthquake` records the versions that were current at each gold load. A version that USGS
+published and replaced between two of our loads never appears, and the history before our first
+load is not known; the first stored version is whatever USGS served then. A silver version that is
+not newer than the current one is skipped and logged as a warning.
+
+### Example: one event with two versions
+
+Event `ci41580808` was loaded by the backfill as `automatic`; the first incremental run brought its
+`reviewed` version:
+
+```sql
+SELECT earthquake_key, event_id, status, title, valid_from, valid_to, is_current
+FROM gold.dim_earthquake
+WHERE event_id = 'ci41580808'
+ORDER BY valid_from;
+```
+
+```text
+ earthquake_key |  event_id  |  status   |                  title                  |         valid_from         |          valid_to          | is_current
+----------------+------------+-----------+-----------------------------------------+----------------------------+----------------------------+------------
+         666323 | ci41580808 | automatic | M 0.7 - 8 km N of Borrego Springs, CA   | 2026-11-27 17:29:54.137+00 | 2026-11-28 16:32:29.578+00 | f
+        1471352 | ci41580808 | reviewed  | M 0.7 - 8 km NNE of Borrego Springs, CA | 2026-11-28 16:32:29.578+00 | 9999-12-31 00:00:00+00     | t
+(2 rows)
+```
+
+- Row 666323 is the version the backfill stored. It was valid from USGS's update at 17:29 on
+  27 November until the reviewed version was published, so it is closed and not current.
+- Row 1471352 is the reviewed version, with a corrected place ("NNE" instead of "N"). It starts
+  exactly where the first one ends, is open (`9999-12-31`) and is the current one.
+
+```sql
+SELECT event_id, earthquake_key, magnitude, source_updated_at
+FROM gold.fact_earthquake
+WHERE event_id = 'ci41580808';
+```
+
+```text
+  event_id  | earthquake_key | magnitude |     source_updated_at
+------------+----------------+-----------+----------------------------
+ ci41580808 |        1471352 |      0.74 | 2026-11-28 16:32:29.578+00
+(1 row)
+```
+
+The event still has one fact row; it points to the current version 1471352 and carries the
+`source_updated_at` of that version.
+
+The state of the event at a moment between the two versions:
+
+```sql
+SELECT earthquake_key, status, title
+FROM gold.dim_earthquake
+WHERE event_id = 'ci41580808'
+  AND valid_from <= TIMESTAMPTZ '2026-11-28 12:00:00+00'
+  AND TIMESTAMPTZ '2026-11-28 12:00:00+00' < valid_to;
+```
+
+```text
+ earthquake_key |  status   |                 title
+----------------+-----------+---------------------------------------
+         666323 | automatic | M 0.7 - 8 km N of Borrego Springs, CA
+(1 row)
+```
+
+## Idempotency
+
+Running the same command twice leaves the stored data with the same rows (contract section 6,
+rule 1): bronze, silver, quarantine, the four gold dimensions a run writes and the fact. The tests
+compare exactly these tables (see "Evidence"). Working tables and progress markers are not part of that promise: a
+repeated run empties and refills `silver.earthquakes_stage`, and an incremental run without new
+data still moves `incremental_updated_after` to its window end. Each table has a unique key and a
+rule for what happens when a row with that key arrives again:
+
+| Table | Unique key | Rule on conflict | Where in the code |
+| --- | --- | --- | --- |
+| `bronze.earthquakes_raw` | `payload_hash` | do nothing: an identical payload is stored once | `store_page` in [`ingestion/ingest.py`](src/quake_pipeline/ingestion/ingest.py) |
+| `ops.ingestion_checkpoints` | `(chunk_start, chunk_end)` | planned chunks: do nothing; a `done` chunk is skipped | [`ingestion/checkpoints.py`](src/quake_pipeline/ingestion/checkpoints.py) |
+| `ops.watermarks` | `name` | update the value | `ingest.py`, `silver/transform.py`, `gold/facts.py` |
+| `silver.earthquakes_stage` | `bronze_id` | emptied at the start of every build, then filled again | [`silver/transform.py`](src/quake_pipeline/silver/transform.py) |
+| `silver.quarantine` | `(bronze_id, rule_code)` | do nothing | `silver/transform.py` |
+| `silver.earthquakes` | `event_id` | update only when the staged version has a newer `source_updated_at` and a different `record_hash` | `publish_stage` in `silver/transform.py` |
+| `gold.dim_network`, `gold.dim_magnitude_type`, `gold.dim_event_type` | `network_code`, `mag_type`, `event_type` | do nothing | [`gold/dims.py`](src/quake_pipeline/gold/dims.py) |
+| `gold.dim_date` | `date_key` | filled once by migration 006, never written by a run | [`migrations/006_gold.sql`](migrations/006_gold.sql) |
+| `gold.dim_earthquake` | `(event_id, valid_from)`, and one current row per `event_id` (partial unique index) | no `ON CONFLICT`: a version is opened only for an event without a current row, and a version is closed only for a newer one with another hash | [`gold/scd2.py`](src/quake_pipeline/gold/scd2.py) |
+| `gold.fact_event_time` | `event_id` | update `event_time` only when it differs from the stored one | `upsert_facts` in [`gold/facts.py`](src/quake_pipeline/gold/facts.py) |
+| `gold.fact_earthquake` | `(event_id, event_time)`; `event_id` alone through the foreign key to `gold.fact_event_time` | update only when a business column `IS DISTINCT FROM` the stored value; the row of an event whose `event_time` changed is deleted first, so the upsert inserts it again in the right partition | `upsert_facts` in `gold/facts.py` |
+
+Bronze, the staging table and quarantine are written with `bulk_upsert`
+([`db/bulk.py`](src/quake_pipeline/db/bulk.py)): it streams the rows with `COPY` into a temporary
+table and moves them with one `INSERT ... ON CONFLICT`. It does not commit; the caller's
+transaction decides.
+
+Because a guard skips identical rows, a no-op changes neither `loaded_at` nor `run_id` of a stored
+row. In the run metrics, `rows_gold` counts fact rows inserted or changed, and
+`scd2_versions_opened` the versions opened in `gold.dim_earthquake`. The fact stores
+`source_updated_at`, and USGS moves that time forward with every revision, so every revision that
+reaches gold changes its fact row, even one that only corrects `url`: that load reports
+`rows_gold` 1 and `scd2_versions_opened` 0, because `url` is not tracked. A load without new silver
+rows reports `rows_gold` 0.
+
+### Watermarks and transactions
+
+| Name in `ops.watermarks` | Written by | Meaning | Committed together with |
+| --- | --- | --- | --- |
+| `incremental_updated_after` | `ingest`, incremental mode | the window end of the last incremental run; the next one asks for updates after it minus 10 minutes | the last page of bronze rows of that run |
+| `silver_last_bronze_id` | `build_silver` | the highest `bronze_id` already validated | the publish of the staging table into `silver.earthquakes` |
+| `gold_last_silver_loaded_at` | `load_gold` | the newest `loaded_at` of silver already in gold | the whole gold load: Type 1 dimensions, SCD2 changes and fact upsert |
+
+Data and its progress marker always commit in one transaction (contract section 6, rule 2):
+
+- **Ingest:** each page of bronze rows commits with its checkpoint (`next_offset`, or `done` after
+  the last page). After a crash, the committed pages stay and the next run continues at
+  `next_offset`; a page fetched again adds nothing, because its payloads are already stored.
+- **Silver:** quarantine rows commit per batch; the publish into `silver.earthquakes` and
+  `silver_last_bronze_id` commit together. After a crash before the publish, silver and the
+  watermark are unchanged, the next build validates the same bronze rows again, and their
+  quarantine rows do nothing on conflict.
+- **Gold:** the whole load and `gold_last_silver_loaded_at` are one transaction; a crash rolls all
+  of it back and the next load repeats it.
+- **One run at a time:** every run holds a PostgreSQL advisory lock (`run_lock` in
+  [`runs.py`](src/quake_pipeline/runs.py)). A second run that finds it taken exits with code 0 and
+  a warning, and a run row left `running` by a killed process is marked `failed` by the next run.
+
+To reload gold from silver by hand, empty the gold tables and also delete the watermark row, or
+`load_gold` finds nothing newer than the old watermark and loads nothing. `gold.fact_event_time`
+can only be emptied in the same `TRUNCATE` as the fact, which refers to it; `gold.dim_date` stays,
+because no run fills it again:
+
+```sql
+TRUNCATE gold.fact_earthquake, gold.fact_event_time, gold.dim_earthquake,
+         gold.dim_network, gold.dim_magnitude_type, gold.dim_event_type;
+DELETE FROM ops.watermarks WHERE name = 'gold_last_silver_loaded_at';
+```
+
+**A rebuild loses the SCD Type 2 history.** Silver holds only the newest version of each event, so
+afterwards `gold.dim_earthquake` has one version per event, valid from its current
+`source_updated_at`; every earlier version is gone, and a point-in-time query for an earlier moment
+finds nothing for those events. Take a `pg_dump` of the database first if the history is needed.
+
+Do not run `ANALYZE` on the emptied tables before that reload: with statistics that say
+`gold.dim_earthquake` is empty, the planner picks a plan for the SCD2 insert that rescans the
+growing table for every silver row, and a full reload that normally takes under three minutes
+(168 s on the full dataset, see [`docs/performance-report.md`](docs/performance-report.md)) did not
+finish in 43 minutes.
+
+Not idempotent by design: `ops.pipeline_runs` gets one new row per run, because it is the run
+history, and `ops.schema_drift_events` records the drift findings of each run.
+
+### Evidence
+
+The same backfill, run twice against the mock API on a scratch database, with the row-count query
+from "Row counts" after each run:
+
+```bash
+python -m quake_pipeline run --mode backfill --start 2025-01-01 --end 2025-01-05
+```
+
+```text
+after the first run
+ bronze | silver | quarantine | dim_earthquake | fact
+--------+--------+------------+----------------+------
+      3 |      3 |          0 |              3 |    3
+(1 row)
+
+after the second run
+ bronze | silver | quarantine | dim_earthquake | fact
+--------+--------+------------+----------------+------
+      3 |      3 |          0 |              3 |    3
+(1 row)
+```
+
+The second run logged `Pipeline run succeeded. Metrics {'rows_fetched': 0, 'rows_bronze': 0,
+'rows_validated': 0, 'rows_quarantined': 0, 'rows_silver': 0, 'rows_gold': 0,
+'scd2_versions_opened': 0}`: its chunks were `done`, so it asked the API nothing.
+
+The tests in [`tests/integration/test_idempotency.py`](tests/integration/test_idempotency.py) are
+the evidence: a repeated run, a repeated backfill (also with the data really fetched again), a
+split backfill and incremental runs without new data leave the checksums unchanged. A checksum is
+the row count and one MD5 over the business columns of `bronze.earthquakes_raw`,
+`silver.earthquakes`, `silver.quarantine`, `gold.dim_network`, `gold.dim_magnitude_type`,
+`gold.dim_event_type`, `gold.dim_earthquake` and `gold.fact_earthquake`, plus the natural values
+the fact's surrogate keys point to. Not compared: run ids, load times and surrogate keys, which
+may differ between two loads of the same data; `gold.dim_date`, which no run writes;
+`gold.fact_event_time`, which `test_partitioned_fact.py` compares with the fact; and the `ops`
+tables and `silver.earthquakes_stage`, which change by design. The incremental test checks
+`incremental_updated_after` separately: each run stores its own window end.
+Each step also has its own tests:
+[`test_bulk_upsert.py`](tests/integration/test_bulk_upsert.py),
+[`test_ingest_bronze.py`](tests/integration/test_ingest_bronze.py),
+[`test_build_silver.py`](tests/integration/test_build_silver.py),
+[`test_scd2.py`](tests/integration/test_scd2.py),
+[`test_fact_load.py`](tests/integration/test_fact_load.py) and
+[`test_partitioned_fact.py`](tests/integration/test_partitioned_fact.py) (an event moved to another
+year, a second row for an event rejected by the database).
+
+## Backfill and incremental
+
+|  | Backfill | Incremental |
+| --- | --- | --- |
+| Command | `run --mode backfill --start YYYY-MM-DD --end YYYY-MM-DD`, inclusive UTC dates | `run --mode incremental`, also what the scheduler starts |
+| Window | `[start 00:00, end + 1 day 00:00)` in UTC, clipped to the current time | `starttime` = `BACKFILL_FLOOR_DATE` (default 2018-01-01), `endtime` = now |
+| Time filter sent to the API | `starttime` and `endtime` of each chunk, on the event time | `updatedafter` = the watermark `incremental_updated_after` minus 10 minutes (`OVERLAP`), or now minus 30 days (`FIRST_RUN_LOOKBACK`) on the first run |
+| How the range is split | chunks of `USGS_CHUNK_DAYS` days on a fixed grid from 1970-01-01, clipped to the window; pages inside each chunk | not split; pages of the whole answer |
+| Progress marker | `ops.ingestion_checkpoints`: `status` and `next_offset` per chunk | the watermark `incremental_updated_after`, written with the last page |
+| A second identical run | every chunk is `done`: no API request, nothing changes | asks again from the new watermark minus 10 minutes; versions already stored are skipped by their payload hash |
+
+The constants are in [`ingestion/ingest.py`](src/quake_pipeline/ingestion/ingest.py) and
+[`ingestion/chunks.py`](src/quake_pipeline/ingestion/chunks.py); pagination, rate limiting and
+retries are described under [Ingestion](#ingestion). The incremental run always sends `starttime`,
+because without it USGS searches only the last 30 days and revisions of older events would be
+missed. The 10-minute overlap is a safety margin around the watermark; the duplicates it brings do
+nothing, because bronze skips identical payloads.
+
+After bronze the two modes are identical. The silver build takes the bronze rows with `bronze_id`
+above `silver_last_bronze_id`, and the gold load takes the silver rows with `loaded_at` above
+`gold_last_silver_loaded_at`, whichever mode fetched them.
+
+The modes work together: a backfill fetches a date range once, and USGS's later revisions of those
+events arrive through incremental runs. A revised event becomes a new bronze row, an updated silver
+row, a new `gold.dim_earthquake` version if a tracked column changed, and an updated fact row, as
+event `ci41580808` under "SCD Type 2" shows.
