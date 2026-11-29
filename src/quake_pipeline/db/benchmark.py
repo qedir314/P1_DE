@@ -101,11 +101,13 @@ def describe_environment(conn: psycopg.Connection) -> dict:
         table = sql.Identifier(*name.split("."))
         row_count = conn.execute(sql.SQL("SELECT count(*) FROM {}").format(table)).fetchone()[0]
         # A partitioned table stores nothing itself, so sum over the table and its partitions.
+        # pg_partition_tree returns no rows for a plain table, hence the table itself in the UNION.
         table_size, index_size = conn.execute(
             "SELECT pg_size_pretty(sum(pg_table_size(relid))),"
             " pg_size_pretty(sum(pg_indexes_size(relid)))"
-            " FROM pg_partition_tree(%s::regclass)",
-            [name],
+            " FROM (SELECT %s::regclass AS relid"
+            " UNION SELECT relid FROM pg_partition_tree(%s::regclass)) AS tree",
+            [name, name],
         ).fetchone()
         tables.append(
             {"table": name, "rows": row_count, "table_size": table_size, "index_size": index_size}
