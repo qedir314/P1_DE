@@ -1,0 +1,14 @@
+Sort  (cost=7350.10..7358.24 rows=3255 width=44) (actual time=14.049..14.051 rows=31 loops=1)
+  Sort Key: f.date_key
+  Sort Method: quicksort  Memory: 26kB
+  Buffers: shared hit=3984
+  ->  HashAggregate  (cost=7111.37..7160.20 rows=3255 width=44) (actual time=14.032..14.044 rows=31 loops=1)
+        Group Key: f.date_key
+        Batches: 1  Memory Usage: 129kB
+        Buffers: shared hit=3984
+        ->  Seq Scan on fact_earthquake_2019 f  (cost=0.00..6817.71 rows=39155 width=10) (actual time=0.015..10.596 rows=39666 loops=1)
+              Filter: ((event_time >= '2019-07-01 00:00:00+00'::timestamp with time zone) AND (event_time < '2019-08-01 00:00:00+00'::timestamp with time zone))
+              Rows Removed by Filter: 149248
+              Buffers: shared hit=3984
+Planning Time: 0.073 ms
+Execution Time: 14.066 ms

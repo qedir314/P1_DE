@@ -55,3 +55,7 @@ def test_describe_environment_lists_tables_and_indexes(db_conn):
     assert [table["table"] for table in environment["tables"]] == list(TABLES)
     assert "uq_dim_earthquake_current" in {index["indexname"] for index in environment["indexes"]}
     assert environment["version"].startswith("PostgreSQL")
+    # Plain tables and the partitioned fact both get a size, never an empty value.
+    for table in environment["tables"]:
+        assert table["table_size"] is not None, table
+        assert table["index_size"] is not None, table

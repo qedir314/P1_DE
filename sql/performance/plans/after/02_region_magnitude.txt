@@ -1,0 +1,127 @@
+Limit  (cost=8.67..30942.30 rows=100 width=53) (actual time=0.092..2.434 rows=100 loops=1)
+  Buffers: shared hit=5730
+  ->  Nested Loop  (cost=8.67..437719.61 rows=1415 width=53) (actual time=0.091..2.426 rows=100 loops=1)
+        Buffers: shared hit=5730
+        ->  Merge Append  (cost=8.24..133764.29 rows=140575 width=33) (actual time=0.063..0.951 rows=1132 loops=1)
+              Sort Key: f.magnitude DESC, f.event_id
+              Buffers: shared hit=1202
+              ->  Index Scan using fact_earthquake_2000_magnitude_event_id_idx on fact_earthquake_2000 f_1  (cost=0.12..8.14 rows=1 width=60) (actual time=0.001..0.001 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2001_magnitude_event_id_idx on fact_earthquake_2001 f_2  (cost=0.12..8.14 rows=1 width=60) (actual time=0.001..0.001 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2002_magnitude_event_id_idx on fact_earthquake_2002 f_3  (cost=0.12..8.14 rows=1 width=60) (actual time=0.001..0.001 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2003_magnitude_event_id_idx on fact_earthquake_2003 f_4  (cost=0.12..8.14 rows=1 width=60) (actual time=0.001..0.001 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2004_magnitude_event_id_idx on fact_earthquake_2004 f_5  (cost=0.12..8.14 rows=1 width=60) (actual time=0.001..0.001 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2005_magnitude_event_id_idx on fact_earthquake_2005 f_6  (cost=0.12..8.14 rows=1 width=60) (actual time=0.001..0.001 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2006_magnitude_event_id_idx on fact_earthquake_2006 f_7  (cost=0.12..8.14 rows=1 width=60) (actual time=0.000..0.001 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2007_magnitude_event_id_idx on fact_earthquake_2007 f_8  (cost=0.12..8.14 rows=1 width=60) (actual time=0.000..0.000 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2008_magnitude_event_id_idx on fact_earthquake_2008 f_9  (cost=0.12..8.14 rows=1 width=60) (actual time=0.000..0.000 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2009_magnitude_event_id_idx on fact_earthquake_2009 f_10  (cost=0.12..8.14 rows=1 width=60) (actual time=0.000..0.001 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2010_magnitude_event_id_idx on fact_earthquake_2010 f_11  (cost=0.12..8.14 rows=1 width=60) (actual time=0.000..0.000 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2011_magnitude_event_id_idx on fact_earthquake_2011 f_12  (cost=0.12..8.14 rows=1 width=60) (actual time=0.000..0.000 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2012_magnitude_event_id_idx on fact_earthquake_2012 f_13  (cost=0.12..8.14 rows=1 width=60) (actual time=0.000..0.000 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2013_magnitude_event_id_idx on fact_earthquake_2013 f_14  (cost=0.12..8.14 rows=1 width=60) (actual time=0.000..0.001 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2014_magnitude_event_id_idx on fact_earthquake_2014 f_15  (cost=0.12..8.14 rows=1 width=60) (actual time=0.000..0.000 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2015_magnitude_event_id_idx on fact_earthquake_2015 f_16  (cost=0.12..8.14 rows=1 width=60) (actual time=0.000..0.000 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2016_magnitude_event_id_idx on fact_earthquake_2016 f_17  (cost=0.12..8.14 rows=1 width=60) (actual time=0.001..0.001 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2017_magnitude_event_id_idx on fact_earthquake_2017 f_18  (cost=0.12..8.14 rows=1 width=60) (actual time=0.001..0.001 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2018_magnitude_event_id_idx on fact_earthquake_2018 f_19  (cost=0.42..16550.14 rows=14543 width=33) (actual time=0.006..0.063 rows=134 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=136
+              ->  Index Scan using fact_earthquake_2019_magnitude_event_id_idx on fact_earthquake_2019 f_20  (cost=0.42..16403.67 rows=13609 width=33) (actual time=0.005..0.082 rows=146 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=145
+              ->  Index Scan using fact_earthquake_2020_magnitude_event_id_idx on fact_earthquake_2020 f_21  (cost=0.42..17550.37 rows=14466 width=33) (actual time=0.006..0.060 rows=122 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=123
+              ->  Index Scan using fact_earthquake_2021_magnitude_event_id_idx on fact_earthquake_2021 f_22  (cost=0.42..14407.68 rows=18196 width=33) (actual time=0.005..0.069 rows=153 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=149
+              ->  Index Scan using fact_earthquake_2022_magnitude_event_id_idx on fact_earthquake_2022 f_23  (cost=0.42..13245.70 rows=15795 width=33) (actual time=0.005..0.051 rows=113 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=112
+              ->  Index Scan using fact_earthquake_2023_magnitude_event_id_idx on fact_earthquake_2023 f_24  (cost=0.42..13348.67 rows=16195 width=33) (actual time=0.005..0.062 rows=134 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=137
+              ->  Index Scan using fact_earthquake_2024_magnitude_event_id_idx on fact_earthquake_2024 f_25  (cost=0.42..13668.73 rows=13938 width=33) (actual time=0.005..0.047 rows=90 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=93
+              ->  Index Scan using fact_earthquake_2025_magnitude_event_id_idx on fact_earthquake_2025 f_26  (cost=0.42..12575.87 rows=18672 width=33) (actual time=0.005..0.067 rows=134 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=134
+              ->  Index Scan using fact_earthquake_2026_magnitude_event_id_idx on fact_earthquake_2026 f_27  (cost=0.42..11420.03 rows=15133 width=33) (actual time=0.005..0.056 rows=114 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=117
+              ->  Index Scan using fact_earthquake_2027_magnitude_event_id_idx on fact_earthquake_2027 f_28  (cost=0.12..8.14 rows=1 width=60) (actual time=0.001..0.001 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2028_magnitude_event_id_idx on fact_earthquake_2028 f_29  (cost=0.12..8.14 rows=1 width=60) (actual time=0.000..0.000 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2029_magnitude_event_id_idx on fact_earthquake_2029 f_30  (cost=0.12..8.14 rows=1 width=60) (actual time=0.000..0.000 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2030_magnitude_event_id_idx on fact_earthquake_2030 f_31  (cost=0.12..8.14 rows=1 width=60) (actual time=0.000..0.000 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2031_magnitude_event_id_idx on fact_earthquake_2031 f_32  (cost=0.12..8.14 rows=1 width=60) (actual time=0.000..0.000 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2032_magnitude_event_id_idx on fact_earthquake_2032 f_33  (cost=0.12..8.14 rows=1 width=60) (actual time=0.000..0.000 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2033_magnitude_event_id_idx on fact_earthquake_2033 f_34  (cost=0.12..8.14 rows=1 width=60) (actual time=0.001..0.001 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2034_magnitude_event_id_idx on fact_earthquake_2034 f_35  (cost=0.12..8.14 rows=1 width=60) (actual time=0.001..0.001 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_2035_magnitude_event_id_idx on fact_earthquake_2035 f_36  (cost=0.12..8.14 rows=1 width=60) (actual time=0.000..0.000 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+              ->  Index Scan using fact_earthquake_default_magnitude_event_id_idx on fact_earthquake_default f_37  (cost=0.12..8.14 rows=1 width=60) (actual time=0.000..0.000 rows=0 loops=1)
+                    Index Cond: (magnitude >= 4.0)
+                    Buffers: shared hit=2
+        ->  Index Scan using dim_earthquake_pkey on dim_earthquake d  (cost=0.43..2.16 rows=1 width=36) (actual time=0.001..0.001 rows=0 loops=1132)
+              Index Cond: (earthquake_key = f.earthquake_key)
+              Filter: (region = 'Indonesia'::text)
+              Rows Removed by Filter: 1
+              Buffers: shared hit=4528
+Planning:
+  Buffers: shared hit=68
+Planning Time: 0.544 ms
+Execution Time: 2.493 ms
