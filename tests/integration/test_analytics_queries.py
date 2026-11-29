@@ -241,6 +241,26 @@ def test_unknown_region_has_no_aftershock_count(db_conn):
     ]
 
 
+def test_aftershock_window_ignores_daylight_saving(db_conn):
+    # Anchorage moved its clocks forward on 9 March 2025. The follower is 167.5 hours after the
+    # mainshock, inside the 7-day window in every session time zone.
+    _load_events(
+        db_conn,
+        {
+            "d1": (datetime(2025, 3, 7, 12, 0, tzinfo=UTC), Decimal("6.3"), "Alaska", "ak"),
+            "d2": (datetime(2025, 3, 14, 11, 30, tzinfo=UTC), Decimal("3.1"), "Alaska", "ak"),
+        },
+    )
+
+    in_utc = _run_file(db_conn, "06_aftershocks_after_m6.sql")
+    with db_conn.transaction(force_rollback=True):
+        db_conn.execute("SET LOCAL TIME ZONE 'America/Anchorage'")
+        in_anchorage = _run_file(db_conn, "06_aftershocks_after_m6.sql")
+
+    for rows in (in_utc, in_anchorage):
+        assert [(row["event_id"], row["aftershock_count"]) for row in rows] == [("d1", 1)]
+
+
 def test_magnitude_band_shares_sum_to_100(seeded_gold):
     rows = _run_file(seeded_gold, "07_magnitude_band_share_per_year.sql")
 

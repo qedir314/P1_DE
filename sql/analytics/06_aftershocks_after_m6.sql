@@ -25,6 +25,8 @@ LEFT JOIN events AS a
       AND m.region <> 'Unknown'
       AND a.event_id <> m.event_id
       AND a.event_time > m.event_time
-      AND a.event_time <= m.event_time + INTERVAL '7 days'
+      -- 168 hours is always 7 x 24 hours; '7 days' would follow the session time zone across a
+      -- daylight-saving change and give 167 or 169 hours.
+      AND a.event_time <= m.event_time + INTERVAL '168 hours'
 GROUP BY m.event_id, m.event_time, m.region, m.magnitude, m.title
 ORDER BY aftershock_count DESC NULLS LAST, m.event_time, m.event_id;
