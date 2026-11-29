@@ -1,7 +1,7 @@
 -- Question: How many events followed each magnitude 6+ event in the same region within 7 days?
 -- Technique: CTE + LEFT JOIN on a time range + COUNT
 -- Tables: gold.fact_earthquake, gold.dim_earthquake
--- Limit: "same region" is the text after the last comma of the place, not a distance; USGS names its largest events in place ("2025 Kamchatka Peninsula, Russia Earthquake"), so such an event forms a region of its own and shows few or no aftershocks.
+-- Limit: "same region" is the text after the last comma of the place, not a distance.
 -- Limit: region 'Unknown' (a place without a comma) groups unrelated events, so those mainshocks are not matched and their aftershock_count is NULL, meaning unavailable.
 WITH events AS (
     SELECT f.event_id, f.event_time, f.magnitude, d.region, d.title
