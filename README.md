@@ -50,9 +50,13 @@ docker run --rm quake-pipeline id -u
 The image health check verifies that the installed pipeline and its runtime
 dependencies can be imported. Pass database configuration at runtime.
 
-## Docker Compose
+## How to run
 
-Copy `.env.example` to `.env` and set `POSTGRES_USER` and `POSTGRES_PASSWORD`.
+Install Docker with the Compose v2 plugin and start the Docker daemon. Run all commands
+from the repository root. Use Bash (for example, Git Bash on Windows) for the recovery demos.
+
+Copy `.env.example` to `.env` (`cp .env.example .env` in Bash or
+`Copy-Item .env.example .env` in PowerShell) and set `POSTGRES_USER` and `POSTGRES_PASSWORD`.
 Compose sets the database host and port inside the pipeline containers to
 `postgres:5432`. Host tools can connect to `127.0.0.1:5432`. If that port is in use,
 set `POSTGRES_HOST_PORT` in `.env` to a free port, such as `15432`.
@@ -62,13 +66,18 @@ docker compose config --quiet
 docker compose up -d
 docker compose ps -a
 docker compose logs migrate
+docker compose run --rm pipeline run --mode backfill --start 2025-01-01 --end 2025-01-05
 docker compose run --rm pipeline run --mode incremental
 ```
 
-The default stack starts PostgreSQL and runs migrations once the database is
-healthy. The on-demand pipeline waits for migrations to finish. `docker compose
-down` preserves the `pgdata` volume. Use `docker compose down -v` when you want
-to delete the local database and start fresh.
+The default stack starts PostgreSQL and runs migrations once the database is healthy. The
+on-demand pipeline waits for migrations to finish. Backfill CLI dates are UTC and include
+the end date. An incremental run uses the stored source-update watermark, or a 30-day
+lookback on the first run.
+
+Stop the stack with `docker compose down` to preserve the database volume. To reset the
+database, run `docker compose down -v` and then `docker compose up -d`. The reset permanently
+deletes this Compose project's local PostgreSQL data and reapplies migrations to an empty volume.
 
 For integration tests, create a separate database once after starting Compose.
 The tests empty pipeline tables and require a database name ending in `_test`.
@@ -107,6 +116,65 @@ After editing `.env`, run the `up` command again to apply the new schedule.
 Scheduled runs use the same database lock as manual runs. If a run is already
 active, the scheduler logs the skipped start. Docker restarts the scheduler
 after a crash unless it was explicitly stopped.
+
+### Architecture
+
+```mermaid
+flowchart LR
+    USGS[USGS event API or demo mock API] --> Ingest[Ingestion]
+    Manual[Manual Compose run] --> CLI[Pipeline CLI]
+    Scheduler[Optional UTC scheduler] --> CLI
+    CLI --> Ingest
+    Migrations[Migrate service] --> DB
+    subgraph DB[PostgreSQL]
+        Bronze[Bronze raw JSON]
+        Quality{Silver quality gate}
+        Quarantine[Silver quarantine and reasons]
+        Silver[Silver current events]
+        Gold[Gold facts and dimensions]
+        Ops[Run history, checkpoints, and watermarks]
+        Bronze --> Quality
+        Quality -- Invalid records --> Quarantine
+        Quality -- Gate passes --> Silver
+        Silver --> Gold
+    end
+    Ingest --> Bronze
+    CLI --> Ops
+```
+
+### Failure and recovery
+
+The demos use disposable Compose projects and fixture data. Their cleanup removes the demo
+volumes. Run one command at a time from the repository root.
+
+| Command | Expected output |
+| --- | --- |
+| `bash scripts/demo/db_not_ready.sh` | The pipeline logs retries, connects when PostgreSQL starts, then demonstrates a timeout with exit code 1 when the database stays down. |
+| `bash scripts/demo/kill_container.sh` | Prints checkpoints and bronze, silver, and gold counts before the kill, after the kill, and after resuming. The abandoned run becomes `failed`, the resumed run is `succeeded`, and its counts match an uninterrupted run. |
+| `bash scripts/demo/malformed_batch.sh` | The mixed batch publishes its good rows and prints the quarantine reason. The malformed batch returns exit code 2 and leaves published checksums unchanged. After a one-run recovery of the known fixture failures, the good revisions publish at the normal threshold. |
+
+For a real quality failure, investigate the quarantine and follow the [quality gate
+recovery guide](docs/quality-gate.md) before changing the threshold.
+
+### Run history
+
+Open a PostgreSQL prompt with `docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`
+and query the ten most recent attempts.
+
+```sql
+SELECT run_id, run_type, window_start, window_end, status,
+       started_at, finished_at, rows_fetched, rows_bronze,
+       rows_silver, rows_gold, error_message
+FROM ops.pipeline_runs
+ORDER BY started_at DESC
+LIMIT 10;
+```
+
+`succeeded` records a completed run. `quality_failed` means the gate blocked publication
+(CLI exit code 2), and `failed` records other run failures. An interrupted process can leave
+`running` in the history until the next run takes the database lock and marks it `failed`.
+Database errors before a connection is opened and overlapping starts can appear only in logs,
+because neither creates a run record.
 
 ## Ingestion
 
