@@ -240,12 +240,15 @@ seconds raises the wait to at least that value, capped at
 failure makes six requests. Each request has `REQUEST_TIMEOUT_SECONDS = 30.0`.
 
 Start the mock API and make its next two requests answer 429 (`{"rate_limit":
-2}`), then run an incremental load:
+2}`), then run an incremental load. The control request retries if the server
+is still starting, and the pipeline runs only if the control request succeeds.
 
 ```sh
 docker compose --profile demo up -d mock-api
-curl -s -X POST http://127.0.0.1:8000/control -H 'Content-Type: application/json' -d '{"rate_limit":2}'
-docker compose run --rm -e USGS_BASE_URL=http://mock-api:8000 pipeline run --mode incremental
+curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 \
+  -X POST http://127.0.0.1:8000/control \
+  -H 'Content-Type: application/json' -d '{"rate_limit":2}' &&
+  docker compose run --rm -e USGS_BASE_URL=http://mock-api:8000 pipeline run --mode incremental
 ```
 
 ```text
