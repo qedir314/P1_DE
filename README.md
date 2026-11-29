@@ -612,7 +612,7 @@ section 7 and in the migration files.
 | bronze | `bronze.earthquakes_raw` | one distinct version of a USGS feature as received, the whole feature unchanged in `payload` (JSONB) | `ingest` in [`ingestion/ingest.py`](src/quake_pipeline/ingestion/ingest.py) | insert only, never updated or deleted; a row whose `payload_hash` is already stored is skipped |
 | silver | `silver.earthquakes` | one event: its latest valid version, typed and cleaned | `build_silver` in [`silver/transform.py`](src/quake_pipeline/silver/transform.py) | inserted, or updated when a newer, different version arrives |
 | silver | `silver.quarantine` | one failed rule of one bronze record, with the rule code and the reason | `build_silver` | insert only; kept when a run fails |
-| gold | `gold.fact_earthquake` and five dimensions | see "Star schema" below | `load_gold` in [`gold/facts.py`](src/quake_pipeline/gold/facts.py) | Type 1 dimensions get new values, `gold.dim_earthquake` opens versions (SCD Type 2), the fact is upserted |
+| gold | `gold.fact_earthquake`, `gold.fact_event_time` and five dimensions | see "Star schema" below | `load_gold` in [`gold/facts.py`](src/quake_pipeline/gold/facts.py) | Type 1 dimensions get new values, `gold.dim_earthquake` opens versions (SCD Type 2), the fact is upserted; an event whose `event_time` was revised moves to the partition of its new year |
 
 `silver.earthquakes_stage` is the working table of a silver build: it is emptied at the start of
 each build, filled with the validated rows, and published into `silver.earthquakes` only after the
@@ -629,14 +629,20 @@ erDiagram
     dim_magnitude_type ||--o{ fact_earthquake : "mag_type_key"
     dim_event_type ||--o{ fact_earthquake : "event_type_key"
     dim_earthquake ||--o| fact_earthquake : "earthquake_key, current version"
+    fact_event_time ||--o| fact_earthquake : "event_id, event_time"
 
     fact_earthquake {
         text event_id PK "degenerate dimension"
+        timestamptz event_time PK "partition key"
         bigint earthquake_key FK
         int date_key FK
         int network_key FK
         int mag_type_key FK
         int event_type_key FK
+    }
+    fact_event_time {
+        text event_id PK
+        timestamptz event_time UK "unique with event_id"
     }
     dim_earthquake {
         bigint earthquake_key PK
@@ -673,11 +679,20 @@ The full column list is in [`docs/er-diagram.md`](docs/er-diagram.md).
 | `gold.dim_event_type` | Type 1 | `event_type` | one row per event type, for example `earthquake` or `quarry blast` |
 | `gold.dim_earthquake` | SCD Type 2 | `event_id` with `valid_from` | one row per version of an event's descriptive attributes (see "SCD Type 2") |
 
-`event_id` stays in the fact as a degenerate dimension: the USGS id, with no table of its own.
-`date_key` comes from the UTC date of `event_time`, so the day of an event never depends on the
-session time zone. The measures are `magnitude`, `depth_km`, `latitude`, `longitude`,
+`event_id` stays in the fact as a degenerate dimension: the USGS id, with no dimension table of
+its own. `date_key` comes from the UTC date of `event_time`, so the day of an event never depends
+on the session time zone. The measures are `magnitude`, `depth_km`, `latitude`, `longitude`,
 `significance`, `felt_reports`, `station_count`, `cdi`, `mmi`, `azimuthal_gap` and `rms`, next to
 `event_time` and `source_updated_at`.
+
+**Partitions and the key of the fact.** `gold.fact_earthquake` is partitioned by the UTC year of
+`event_time` (migration 011): one partition per year from 2000 to 2035, plus a default partition.
+PostgreSQL needs the partition key in every unique constraint, so the primary key is
+`(event_id, event_time)`. `event_id` is still unique, as contract section 7 requires:
+`gold.fact_event_time` (migration 012) holds one row per event with its allowed `event_time`, and
+the fact's foreign key on `(event_id, event_time)` points to it, so the database rejects a second
+row for the same event. Why the fact is partitioned, and what it costs, is in
+[`docs/performance-report.md`](docs/performance-report.md).
 
 ### Row counts
 
@@ -830,7 +845,8 @@ again:
 | `gold.dim_network`, `gold.dim_magnitude_type`, `gold.dim_event_type` | `network_code`, `mag_type`, `event_type` | do nothing | [`gold/dims.py`](src/quake_pipeline/gold/dims.py) |
 | `gold.dim_date` | `date_key` | filled once by migration 006, never written by a run | [`migrations/006_gold.sql`](migrations/006_gold.sql) |
 | `gold.dim_earthquake` | `(event_id, valid_from)`, and one current row per `event_id` (partial unique index) | no `ON CONFLICT`: a version is opened only for an event without a current row, and a version is closed only for a newer one with another hash | [`gold/scd2.py`](src/quake_pipeline/gold/scd2.py) |
-| `gold.fact_earthquake` | `event_id` | update only when a business column `IS DISTINCT FROM` the stored value | `upsert_facts` in [`gold/facts.py`](src/quake_pipeline/gold/facts.py) |
+| `gold.fact_event_time` | `event_id` | update `event_time` only when it differs from the stored one | `upsert_facts` in [`gold/facts.py`](src/quake_pipeline/gold/facts.py) |
+| `gold.fact_earthquake` | `(event_id, event_time)`; `event_id` alone through the foreign key to `gold.fact_event_time` | update only when a business column `IS DISTINCT FROM` the stored value; the row of an event whose `event_time` changed is deleted first, so the upsert inserts it again in the right partition | `upsert_facts` in `gold/facts.py` |
 
 Bronze, the staging table and quarantine are written with `bulk_upsert`
 ([`db/bulk.py`](src/quake_pipeline/db/bulk.py)): it streams the rows with `COPY` into a temporary
@@ -914,8 +930,10 @@ Each step also has its own tests:
 [`test_bulk_upsert.py`](tests/integration/test_bulk_upsert.py),
 [`test_ingest_bronze.py`](tests/integration/test_ingest_bronze.py),
 [`test_build_silver.py`](tests/integration/test_build_silver.py),
-[`test_scd2.py`](tests/integration/test_scd2.py) and
-[`test_fact_load.py`](tests/integration/test_fact_load.py).
+[`test_scd2.py`](tests/integration/test_scd2.py),
+[`test_fact_load.py`](tests/integration/test_fact_load.py) and
+[`test_partitioned_fact.py`](tests/integration/test_partitioned_fact.py) (an event moved to another
+year, a second row for an event rejected by the database).
 
 ## Backfill and incremental
 
