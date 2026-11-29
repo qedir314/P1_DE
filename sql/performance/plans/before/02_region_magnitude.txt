@@ -1,0 +1,27 @@
+Limit  (cost=44484.29..66673.33 rows=100 width=53) (actual time=148.742..152.893 rows=100 loops=1)
+  Buffers: shared hit=7026 read=28721
+  ->  Nested Loop  (cost=44484.29..366225.31 rows=1450 width=53) (actual time=148.740..152.863 rows=100 loops=1)
+        Buffers: shared hit=7026 read=28721
+        ->  Gather Merge  (cost=44483.86..61148.12 rows=143082 width=33) (actual time=148.682..150.927 rows=1132 loops=1)
+              Workers Planned: 2
+              Workers Launched: 2
+              Buffers: shared hit=2498 read=28721
+              ->  Sort  (cost=43483.84..43632.88 rows=59618 width=33) (actual time=140.226..140.319 rows=974 loops=3)
+                    Sort Key: f.magnitude DESC, f.event_id
+                    Sort Method: quicksort  Memory: 4394kB
+                    Buffers: shared hit=2498 read=28721
+                    Worker 0:  Sort Method: quicksort  Memory: 4443kB
+                    Worker 1:  Sort Method: quicksort  Memory: 4440kB
+                    ->  Parallel Seq Scan on fact_earthquake f  (cost=0.00..38755.10 rows=59618 width=33) (actual time=0.057..50.277 rows=46229 loops=3)
+                          Filter: (magnitude >= 4.0)
+                          Rows Removed by Filter: 444261
+                          Buffers: shared hit=2370 read=28721
+        ->  Index Scan using dim_earthquake_pkey on dim_earthquake d  (cost=0.43..2.13 rows=1 width=36) (actual time=0.002..0.002 rows=0 loops=1132)
+              Index Cond: (earthquake_key = f.earthquake_key)
+              Filter: (region = 'Indonesia'::text)
+              Rows Removed by Filter: 1
+              Buffers: shared hit=4528
+Planning:
+  Buffers: shared hit=8
+Planning Time: 0.139 ms
+Execution Time: 153.054 ms

@@ -1,0 +1,18 @@
+Finalize Aggregate  (cost=203064.44..203064.45 rows=1 width=16) (actual time=350.039..356.496 rows=1 loops=1)
+  Buffers: shared hit=37095 read=157242
+  ->  Gather  (cost=203064.22..203064.43 rows=2 width=16) (actual time=349.743..356.467 rows=3 loops=1)
+        Workers Planned: 2
+        Workers Launched: 2
+        Buffers: shared hit=37095 read=157242
+        ->  Partial Aggregate  (cost=202064.22..202064.23 rows=1 width=16) (actual time=334.975..334.976 rows=1 loops=3)
+              Buffers: shared hit=37095 read=157242
+              ->  Parallel Seq Scan on earthquakes_raw b  (cost=0.00..202002.28 rows=12388 width=8) (actual time=5.031..333.618 rows=4056 loops=3)
+                    Filter: (payload @> '{"properties": {"type": "quarry blast"}}'::jsonb)
+                    Rows Removed by Filter: 486471
+                    Buffers: shared hit=37095 read=157242
+Planning Time: 0.240 ms
+JIT:
+  Functions: 17
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+  Timing: Generation 1.339 ms, Inlining 0.000 ms, Optimization 1.034 ms, Emission 13.700 ms, Total 16.073 ms
+Execution Time: 357.052 ms
