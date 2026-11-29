@@ -436,3 +436,71 @@ The region rule takes the text after the last `, ` in `place`, which USGS does
 not always provide: 27 events of the full load are named like "2025 Kamchatka
 Peninsula, Russia Earthquake", giving the region "Russia Earthquake", or
 "Unknown" when there is no comma. 22 of those 27 are magnitude 6 or more.
+
+## API change detection
+
+### What a page is compared with
+
+`ingestion/expected_schema.py` describes the response shape as data: 32 dotted
+paths inside one feature, each with the JSON types it may have and whether every
+record must have it. Nine are required (the silver NOT NULL columns and rules
+`R001`, `R002`, `R003`, `R004`, `R008`, `R009` and `R011`); the other 23 are
+optional and may also be `null`. `EXPECTED_API_VERSION = "2.8.4"` is the
+`metadata.api` value the client expects.
+
+### Kinds of change and the reaction
+
+Every fetched page is checked before its rows are written to bronze
+(`ingestion/drift.py`, called from `run_backfill` and `run_incremental`).
+
+| Kind | Meaning | Reaction |
+| --- | --- | --- |
+| `field_added` | a path appears that the schema does not list | WARNING, the run continues |
+| `field_missing` | a listed path is absent from every record of the page | required: `SchemaDriftError`, run `failed`, exit code 1; optional: WARNING |
+| `type_changed` | a path arrives with a JSON type it may not have, in every record that has it | required: `SchemaDriftError`; optional: WARNING |
+| `api_version_changed` | `metadata.api` differs from the last seen version | WARNING, the run continues |
+
+Only a required field that is missing from every record, or whose type changed,
+blocks, and only on a page with at least `MIN_FEATURES_TO_BLOCK = 5` records: a
+short last page cannot prove that a field disappeared. Everything else is
+logged and the run continues.
+
+### Drift events
+
+`ops.schema_drift_events` (`migrations/004_ops_ingestion.sql`) keeps one row per
+finding, at most once per run, kind and field, with `run_id`, `kind`, `field`,
+`expected`, `observed` and `detected_at`.
+
+```sql
+SELECT kind, field, observed, detected_at
+FROM ops.schema_drift_events
+ORDER BY drift_id
+LIMIT 4;
+```
+
+```text
+     kind      |       field       | observed |          detected_at
+---------------+-------------------+----------+-------------------------------
+ field_missing | properties.alert  |          | 2026-11-29 10:54:01.200787+00
+ field_missing | properties.cdi    |          | 2026-11-29 10:54:01.200787+00
+ field_missing | properties.code   |          | 2026-11-29 10:54:01.200787+00
+ field_missing | properties.detail |          | 2026-11-29 10:54:01.200787+00
+(4 rows)
+```
+
+The mock fixtures lack 16 optional properties, so every mock run that fetches a
+page records 16 non-blocking findings; the two page-fetching runs in the sample
+sequence fill 32 rows. A page that contains only the record without `time`
+reports one more, because then the required field is missing from every record;
+with fewer than five records it is still non-blocking. That is expected and is
+not a problem with the fixtures. The real full load recorded no finding at all:
+its `ops.schema_drift_events` stayed empty
+([issue #43](https://github.com/qedir314/P1_DE/issues/43#issuecomment-7242748209)).
+
+### Rules and drift
+
+A quality rule judges one record and decides whether it may reach silver; a
+drift finding judges the shape of a whole response and decides whether the
+pipeline still understands the API. A record with magnitude 12 is quarantined
+and the run may still succeed; a response that no longer has
+`properties.time` stops the run before anything is written to bronze.
