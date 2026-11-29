@@ -149,9 +149,9 @@ The defaults are the ones in `.env.example` and `src/quake_pipeline/config.py`.
 Offsets start at 1, not 0. Every request sends `orderby=time-asc` and a `limit`
 of at most `MAX_PAGE_SIZE = 1000` (`client.py`); the settings reject a page size
 above 1000, and USGS only allows a range longer than 731 days when `limit` is
-1000 or less, which a backfill from `BACKFILL_FLOOR_DATE` always is. A page with
-fewer records than `USGS_PAGE_SIZE` is the last one, so an empty page after an
-exact multiple ends the loop.
+1000 or less, which an incremental run, from `BACKFILL_FLOOR_DATE` to now,
+always needs. A page with fewer records than `USGS_PAGE_SIZE` is the last one, so
+an empty page after an exact multiple ends the loop.
 
 ### Rate limiting and retries
 
@@ -177,7 +177,7 @@ Start the mock API and make its next two requests answer 429 (`{"rate_limit":
 ```sh
 docker compose --profile demo up -d mock-api
 curl -s -X POST http://127.0.0.1:8000/control -H 'Content-Type: application/json' -d '{"rate_limit":2}'
-docker compose run --rm pipeline run --mode incremental
+docker compose run --rm -e USGS_BASE_URL=http://mock-api:8000 pipeline run --mode incremental
 ```
 
 ```text
@@ -247,7 +247,7 @@ ORDER BY chunk_start;
 
 ### Incremental runs
 
-An incremental run asks the API for `updatedafter`, not for a range. The client
+An incremental run selects events by update time rather than by event time. The client
 sends `updatedafter = watermark − OVERLAP`, where `OVERLAP = 10 minutes` and the
 watermark is `incremental_updated_after` from `ops.watermarks`; on the first run
 there is no watermark, so it sends `now − FIRST_RUN_LOOKBACK` with
@@ -419,6 +419,9 @@ is:
 docker compose run --rm -e QUALITY_MAX_INVALID_RATIO=1 pipeline run --mode incremental
 ```
 
+For a failed backfill, repeat that backfill with the same variable, for example
+`docker compose run --rm -e QUALITY_MAX_INVALID_RATIO=1 pipeline run --mode backfill --start 2025-01-02 --end 2025-01-02`.
+
 Disabling the gate is the wrong answer when the bad data was caused by an API
 change: the rules are then pointing at a real problem, and the response schema
 or the rule has to be fixed instead (see the next section).
@@ -502,5 +505,5 @@ its `ops.schema_drift_events` stayed empty
 A quality rule judges one record and decides whether it may reach silver; a
 drift finding judges the shape of a whole response and decides whether the
 pipeline still understands the API. A record with magnitude 12 is quarantined
-and the run may still succeed; a response that no longer has
+and the run may still succeed; a page of five or more records without
 `properties.time` stops the run before anything is written to bronze.
