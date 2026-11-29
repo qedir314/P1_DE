@@ -4,6 +4,18 @@ This run starts with a fresh clone and a separate Compose project. Use the comma
 [README](../README.md) from the repository root. Copy `.env.example` to `.env` and set local
 database credentials. Choose a free `POSTGRES_HOST_PORT` if the default port is occupied.
 
+Compose names the project after the folder. A clone in a folder named `P1_DE` gets the project
+`p1_de` and the volume `p1_de_pgdata`, the same as an existing checkout, so it would use that
+checkout's database, and the README's reset (`docker compose down -v`) would delete it. Before the
+first `docker compose` command, add this line to the clone's `.env`:
+
+```sh
+COMPOSE_PROJECT_NAME=quake-rehearsal
+```
+
+The first line of `docker compose config` then reads `name: quake-rehearsal`, and the database
+lives in the volume `quake-rehearsal_pgdata`.
+
 ## Live demo order
 
 | Step | Run | What to show |
@@ -16,7 +28,7 @@ database credentials. Choose a free `POSTGRES_HOST_PORT` if the default port is 
 | 6 | Run `bash scripts/demo/db_not_ready.sh`. | The client retries until the database comes up. The second scenario times out with exit code 1. |
 | 7 | Run `bash scripts/demo/kill_container.sh`. | The next run records the interrupted run as `failed`, skips completed chunks, and reaches the same counts as an uninterrupted run. |
 | 8 | Run `bash scripts/demo/malformed_batch.sh`. | The mixed batch quarantines the invalid row. The malformed batch exits 2 and leaves published checksums unchanged. The recovery run publishes the valid rows. |
-| 9 | Show the [run history](../README.md#run-history) for the main Compose project. | The main backfill and incremental runs show their statuses and row metrics. |
+| 9 | Show the [run history](../README.md#run-history) of the rehearsal project. | The rehearsal's backfill and incremental runs show their statuses and row metrics. |
 
 Capture counts after each incremental run using the PostgreSQL prompt from the README's
 [Run history](../README.md#run-history) section.
