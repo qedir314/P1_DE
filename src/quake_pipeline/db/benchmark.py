@@ -100,10 +100,12 @@ def describe_environment(conn: psycopg.Connection) -> dict:
     for name in TABLES:
         table = sql.Identifier(*name.split("."))
         row_count = conn.execute(sql.SQL("SELECT count(*) FROM {}").format(table)).fetchone()[0]
+        # A partitioned table stores nothing itself, so sum over the table and its partitions.
         table_size, index_size = conn.execute(
-            "SELECT pg_size_pretty(pg_table_size(%s::regclass)),"
-            " pg_size_pretty(pg_indexes_size(%s::regclass))",
-            [name, name],
+            "SELECT pg_size_pretty(sum(pg_table_size(relid))),"
+            " pg_size_pretty(sum(pg_indexes_size(relid)))"
+            " FROM pg_partition_tree(%s::regclass)",
+            [name],
         ).fetchone()
         tables.append(
             {"table": name, "rows": row_count, "table_size": table_size, "index_size": index_size}
