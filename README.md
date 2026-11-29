@@ -711,3 +711,104 @@ On the full dataset (the backfill of 2018-01-01 to 2026-11-27 plus two increment
 Bronze has more rows than silver because it keeps every version it received and the 91
 quarantined records; `dim_earthquake` has 7 rows more than the fact because 7 events have a second
 version. Timestamps, keys and counts in the samples of these sections differ from run to run.
+
+## SCD Type 2
+
+`gold.dim_earthquake` keeps the descriptive attributes of an event that USGS revises after its
+first report, for example `status` going from `automatic` to `reviewed` or a corrected `place`. It
+is the Type 2 dimension because its changes are real and arrive from the API by themselves
+(contract section 7, "Open design point"); the cost is a row for every event, so it is as large as
+the fact.
+
+| Columns | Behaviour |
+| --- | --- |
+| `title`, `place`, `region`, `status`, `alert`, `tsunami` (`TRACKED_COLUMNS` in [`gold/scd2.py`](src/quake_pipeline/gold/scd2.py)) | tracked: a change opens a new version |
+| `url` | not tracked: a corrected link is copied onto every version of the event, no version is opened |
+| magnitude, depth and the other measures | not in the dimension: they live in the fact, whose row is updated |
+
+- `earthquake_key` is the surrogate key, one per version; the fact points to it.
+- `valid_from` is the USGS `updated` time (`source_updated_at`) of the version.
+- `valid_to` is the `valid_from` of the next version, or `9999-12-31` (`OPEN_VALID_TO`) for the
+  version that is still valid. The intervals are half-open, `[valid_from, valid_to)`, so at every
+  moment exactly one version is valid.
+- `is_current` is true for exactly one version per event; the partial unique index
+  `uq_dim_earthquake_current` on `event_id WHERE is_current` enforces it.
+
+How a revision is applied, by `load_dim_earthquake` in the same transaction as the rest of the gold
+load:
+
+1. For each silver row loaded since the previous gold load, `record_hash` is computed in SQL by
+   `TRACKED_HASH_SQL`: a SHA-256 over the six tracked columns.
+2. An event without a current version gets its first version.
+3. An event whose silver row is newer (`source_updated_at` after the current `valid_from`) and has
+   another hash: the current version is closed (`valid_to` becomes the new `source_updated_at`,
+   `is_current` false) and a new version is opened.
+4. The same hash: nothing changes, apart from a corrected `url`.
+5. `upsert_facts` then points the fact row to the new `earthquake_key`.
+
+`valid_from` is the time USGS published the version, not the time we loaded it: the same data
+loaded today or next week gives the same history.
+
+What the dimension cannot show: silver keeps only the newest version of an event, so
+`dim_earthquake` records the versions that were current at each gold load. A version that USGS
+published and replaced between two of our loads never appears, and the history before our first
+load is not known; the first stored version is whatever USGS served then. A silver version that is
+not newer than the current one is skipped and logged as a warning.
+
+### Example: one event with two versions
+
+Event `ci41580808` was loaded by the backfill as `automatic`; the first incremental run brought its
+`reviewed` version:
+
+```sql
+SELECT earthquake_key, event_id, status, title, valid_from, valid_to, is_current
+FROM gold.dim_earthquake
+WHERE event_id = 'ci41580808'
+ORDER BY valid_from;
+```
+
+```text
+ earthquake_key |  event_id  |  status   |                  title                  |         valid_from         |          valid_to          | is_current
+----------------+------------+-----------+-----------------------------------------+----------------------------+----------------------------+------------
+         666323 | ci41580808 | automatic | M 0.7 - 8 km N of Borrego Springs, CA   | 2026-11-27 17:29:54.137+00 | 2026-11-28 16:32:29.578+00 | f
+        1471352 | ci41580808 | reviewed  | M 0.7 - 8 km NNE of Borrego Springs, CA | 2026-11-28 16:32:29.578+00 | 9999-12-31 00:00:00+00     | t
+(2 rows)
+```
+
+- Row 666323 is the version the backfill stored. It was valid from USGS's update at 17:29 on
+  27 November until the reviewed version was published, so it is closed and not current.
+- Row 1471352 is the reviewed version, with a corrected place ("NNE" instead of "N"). It starts
+  exactly where the first one ends, is open (`9999-12-31`) and is the current one.
+
+```sql
+SELECT event_id, earthquake_key, magnitude, source_updated_at
+FROM gold.fact_earthquake
+WHERE event_id = 'ci41580808';
+```
+
+```text
+  event_id  | earthquake_key | magnitude |     source_updated_at
+------------+----------------+-----------+----------------------------
+ ci41580808 |        1471352 |      0.74 | 2026-11-28 16:32:29.578+00
+(1 row)
+```
+
+The event still has one fact row; it points to the current version 1471352 and carries the
+`source_updated_at` of that version.
+
+The state of the event at a moment between the two versions:
+
+```sql
+SELECT earthquake_key, status, title
+FROM gold.dim_earthquake
+WHERE event_id = 'ci41580808'
+  AND valid_from <= TIMESTAMPTZ '2026-11-28 12:00:00+00'
+  AND TIMESTAMPTZ '2026-11-28 12:00:00+00' < valid_to;
+```
+
+```text
+ earthquake_key |  status   |                 title
+----------------+-----------+---------------------------------------
+         666323 | automatic | M 0.7 - 8 km N of Borrego Springs, CA
+(1 row)
+```
