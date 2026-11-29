@@ -19,6 +19,7 @@ GOLD_TABLES = {
     "dim_event_type",
     "dim_earthquake",
     "fact_earthquake",
+    "fact_event_time",
 }
 
 # (column name, data type, is_nullable) in table order, as in contract section 7.
@@ -148,7 +149,7 @@ def test_type1_natural_keys_are_unique(db_conn: psycopg.Connection) -> None:
             db_conn.execute("INSERT INTO gold.dim_network (network_code) VALUES ('us')")
 
 
-def test_fact_has_five_foreign_keys(db_conn: psycopg.Connection) -> None:
+def test_fact_has_five_dimension_keys_and_the_event_time_key(db_conn: psycopg.Connection) -> None:
     rows = db_conn.execute(
         """
         SELECT confrelid::regclass::text
@@ -157,12 +158,14 @@ def test_fact_has_five_foreign_keys(db_conn: psycopg.Connection) -> None:
         """
     ).fetchall()
 
+    # Five dimensions, plus gold.fact_event_time, which keeps event_id unique (migration 012).
     assert sorted(row[0] for row in rows) == [
         "gold.dim_date",
         "gold.dim_earthquake",
         "gold.dim_event_type",
         "gold.dim_magnitude_type",
         "gold.dim_network",
+        "gold.fact_event_time",
     ]
 
 

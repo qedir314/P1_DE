@@ -170,3 +170,45 @@ def test_date_range_query_prunes_partitions(db_conn):
     # Partition names end in the year (or "default"); index names such as *_2019_pkey do not match.
     scanned = set(re.findall(r"\bfact_earthquake_(\d{4}|default)\b", plan))
     assert scanned == {"2019"}
+
+
+_COPY_FACT_ROW = """
+    INSERT INTO gold.fact_earthquake (
+        event_id, earthquake_key, date_key, network_key, mag_type_key, event_type_key, event_time,
+        latitude, longitude, depth_km, magnitude, significance, felt_reports, station_count, cdi,
+        mmi, azimuthal_gap, rms, source_updated_at, run_id, loaded_at
+    )
+    SELECT event_id, earthquake_key, date_key, network_key, mag_type_key, event_type_key,
+           event_time + %s::interval, latitude, longitude, depth_km, magnitude, significance,
+           felt_reports, station_count, cdi, mmi, azimuthal_gap, rms, source_updated_at, run_id,
+           loaded_at
+    FROM gold.fact_earthquake
+    WHERE event_id = %s
+"""
+
+
+def test_database_rejects_a_second_row_for_an_event(db_conn):
+    _insert_silver_row(db_conn, "e1", datetime(2019, 3, 1, 12, 0, tzinfo=UTC))
+    load_gold(db_conn, uuid4())
+
+    # The same event a year later lands in another partition: gold.fact_event_time rejects it.
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        db_conn.execute(_COPY_FACT_ROW, ["1 year", "e1"])
+    # The same event at the same time: the fact's primary key rejects it.
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        db_conn.execute(_COPY_FACT_ROW, ["0 seconds", "e1"])
+
+    assert len(_fact_rows(db_conn)) == 1
+
+
+def test_event_time_table_matches_the_fact(db_conn):
+    _insert_silver_row(db_conn, "e1", datetime(2019, 12, 31, 23, 0, tzinfo=UTC))
+    _insert_silver_row(db_conn, "e2", datetime(2024, 5, 6, 7, 8, tzinfo=UTC))
+    load_gold(db_conn, uuid4())
+    _move_event(db_conn, "e1", datetime(2020, 1, 1, 1, 0, tzinfo=UTC))
+    load_gold(db_conn, uuid4())
+
+    times = db_conn.execute(
+        "SELECT event_id, event_time FROM gold.fact_event_time ORDER BY event_id"
+    ).fetchall()
+    assert times == [(row[0], row[1]) for row in _fact_rows(db_conn)]

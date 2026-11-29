@@ -7,8 +7,9 @@ the watermark. Every statement is set-based and reads silver in the database; no
 through Python.
 
 fact_earthquake is partitioned by the year of event_time (migration 011), so its primary key is
-(event_id, event_time) and PostgreSQL cannot enforce one row per event_id across partitions. The
-upsert keeps it: an event whose event_time was revised is deleted at its old time first.
+(event_id, event_time). gold.fact_event_time (migration 012) keeps one allowed event_time per
+event_id, and the fact's foreign key to it makes the database reject a second row for an event.
+An event whose event_time was revised is deleted at its old time first, then its time is updated.
 """
 
 import logging
@@ -88,6 +89,17 @@ _DELETE_MOVED_FACTS = """
       AND (%(loaded_after)s::timestamptz IS NULL OR s.loaded_at > %(loaded_after)s)
 """
 
+# gold.fact_event_time holds the one allowed event_time per event (migration 012); the fact's
+# foreign key points to it. A moved event's old fact row is already deleted, so its time can change.
+_UPSERT_EVENT_TIMES = """
+    INSERT INTO gold.fact_event_time AS t (event_id, event_time)
+    SELECT s.event_id, s.event_time
+    FROM silver.earthquakes AS s
+    WHERE %(loaded_after)s::timestamptz IS NULL OR s.loaded_at > %(loaded_after)s
+    ON CONFLICT (event_id) DO UPDATE SET event_time = EXCLUDED.event_time
+    WHERE t.event_time IS DISTINCT FROM EXCLUDED.event_time
+"""
+
 
 def upsert_facts(
     conn: psycopg.Connection, run_id: UUID, loaded_after: datetime | None = None
@@ -98,6 +110,7 @@ def upsert_facts(
     """
     params = {"run_id": run_id, "loaded_after": loaded_after, "unknown": UNKNOWN_MAG_TYPE}
     moved = conn.execute(_DELETE_MOVED_FACTS, params).rowcount
+    conn.execute(_UPSERT_EVENT_TIMES, params)
     rows = conn.execute(_UPSERT_FACTS, params).rowcount
     logger.debug("fact_earthquake: %s rows inserted or changed, %s moved", rows, moved)
     return rows
