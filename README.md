@@ -882,15 +882,20 @@ Data and its progress marker always commit in one transaction (contract section 
   a warning, and a run row left `running` by a killed process is marked `failed` by the next run.
 
 To reload gold from silver by hand, empty the gold tables and also delete the watermark row, or
-`load_gold` finds nothing newer than the old watermark and loads nothing:
+`load_gold` finds nothing newer than the old watermark and loads nothing. `gold.fact_event_time`
+can only be emptied in the same `TRUNCATE` as the fact, which refers to it; `gold.dim_date` stays,
+because no run fills it again:
 
 ```sql
+TRUNCATE gold.fact_earthquake, gold.fact_event_time, gold.dim_earthquake,
+         gold.dim_network, gold.dim_magnitude_type, gold.dim_event_type;
 DELETE FROM ops.watermarks WHERE name = 'gold_last_silver_loaded_at';
 ```
 
 Do not run `ANALYZE` on the emptied tables before that reload: with statistics that say
 `gold.dim_earthquake` is empty, the planner picks a plan for the SCD2 insert that rescans the
-growing table for every silver row, and a full reload that normally takes about 80 seconds did not
+growing table for every silver row, and a full reload that normally takes under three minutes
+(168 s on the full dataset, see [`docs/performance-report.md`](docs/performance-report.md)) did not
 finish in 43 minutes.
 
 Not idempotent by design: `ops.pipeline_runs` gets one new row per run, because it is the run
