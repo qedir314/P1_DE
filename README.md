@@ -26,6 +26,7 @@ Docker Compose.
 - [Performance](#performance), summarized from the
   [performance report](docs/performance-report.md)
 - [Git exercises](#git-exercises)
+- [Team Q&A preparation](docs/qa-preparation.md)
 
 ## Development setup
 
