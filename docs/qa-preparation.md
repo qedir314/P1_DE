@@ -35,6 +35,8 @@ the earthquake dimension captures actual revisions from USGS. [Shared contract](
 
 ## M3 · Platform and reliability
 
+Use the [M3 speaking notes](m3-walkthrough.md) to rehearse the demonstration and answers.
+
 | Time | Walk through |
 | --- | --- |
 | 0–2 min | Trace startup from Compose to a healthy PostgreSQL, completed migrations, and the on-demand pipeline. Show the non-root runtime and the `scheduled` profile. [Compose stack](../compose.yaml) · [Dockerfile](../Dockerfile) |
