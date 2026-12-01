@@ -83,17 +83,17 @@ Open the before and after plans of query 01, then the summary table of the repor
 > date range it got 4.3 times faster.
 >
 > It has a price. The GIN index is 540 MB, and a full reload of gold takes 168 s instead of 80 s,
-> mostly for keeping `event_id` unique. An incremental run loads a few hundred rows, so it is
-> barely affected.
+> mostly for keeping `event_id` unique. These timings cover full reloads. Routine incremental runs
+> process fewer rows, so we expect less overhead for those runs.
 
 Point to `Seq Scan on fact_earthquake_2019` and `shared hit` in the after plan.
 
 ## 8:00–10:00 · Analytics, idempotency and questions
 
-> The nine analytics queries use CTEs and window functions on gold: `LAG` for month-on-month
+> Eight of the nine analytics queries use window functions on gold, including `LAG` for month-on-month
 > change over a calendar from `gold.dim_date`, so an empty month counts as zero; `ROW_NUMBER` for
 > the three strongest events per region and year; a seven-row frame for a moving average. The
-> aftershock window is `INTERVAL '168 hours'`, because `'7 days'` follows the session time zone
+> aftershock query uses a time-range join and aggregation. Its window is `INTERVAL '168 hours'`, because `'7 days'` follows the session time zone
 > across daylight-saving changes.
 >
 > Idempotency is checked by tests that run the same load twice and compare checksums of the
