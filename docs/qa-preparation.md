@@ -22,6 +22,8 @@ a page and its checkpoint could leave the data and resume offset out of step. [C
 
 ## M2 · Database and analytics
 
+Use the [M2 speaking notes](m2-walkthrough.md) to rehearse the demonstration and answers.
+
 | Time | Walk through |
 | --- | --- |
 | 0–2 min | Show how the migration runner orders the SQL files and records each checksum. Follow a bronze batch through the temporary table, `COPY`, and `INSERT ... ON CONFLICT`. [Migrations](../src/quake_pipeline/db/migrate.py) · [Bulk loader](../src/quake_pipeline/db/bulk.py) |
